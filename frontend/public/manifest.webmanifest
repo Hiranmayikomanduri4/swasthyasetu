@@ -1,0 +1,18 @@
+{
+  "name": "SwasthyaSetu — Health & Sanitation Monitor",
+  "short_name": "SwasthyaSetu",
+  "description": "AI-Integrated Health and Sanitation Monitoring Platform for Community Wellbeing.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8FCFA",
+  "theme_color": "#0F766E",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

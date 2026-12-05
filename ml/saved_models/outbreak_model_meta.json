@@ -1,0 +1,98 @@
+{
+  "model_name": "SwasthyaSetu Outbreak Risk Classifier",
+  "model_version": "1.0.0-demo",
+  "algorithm": "RandomForestClassifier (with median imputation + standard scaling)",
+  "is_demo_dataset": true,
+  "dataset_path": "ml/datasets/sample_outbreak_data.csv",
+  "dataset_rows": 720,
+  "feature_columns": [
+    "waterborne_cases",
+    "diarrhoea_cases",
+    "unsafe_water_reports",
+    "sanitation_complaints",
+    "avg_turbidity",
+    "avg_ph",
+    "avg_tds",
+    "rainfall_mm",
+    "avg_temp_c"
+  ],
+  "class_labels": [
+    "Low Risk",
+    "Medium Risk",
+    "High Risk"
+  ],
+  "metrics": {
+    "test_accuracy": 0.8889,
+    "test_macro_f1": 0.8228,
+    "cv_5fold_macro_f1_mean": 0.8051,
+    "cv_5fold_macro_f1_std": 0.0412,
+    "confusion_matrix_labels": [
+      "Low Risk",
+      "Medium Risk",
+      "High Risk"
+    ],
+    "confusion_matrix": [
+      [
+        36,
+        7,
+        0
+      ],
+      [
+        5,
+        14,
+        3
+      ],
+      [
+        0,
+        1,
+        78
+      ]
+    ],
+    "classification_report": {
+      "High Risk": {
+        "precision": 0.9629629629629629,
+        "recall": 0.9873417721518988,
+        "f1-score": 0.975,
+        "support": 79.0
+      },
+      "Low Risk": {
+        "precision": 0.8780487804878049,
+        "recall": 0.8372093023255814,
+        "f1-score": 0.8571428571428571,
+        "support": 43.0
+      },
+      "Medium Risk": {
+        "precision": 0.6363636363636364,
+        "recall": 0.6363636363636364,
+        "f1-score": 0.6363636363636364,
+        "support": 22.0
+      },
+      "accuracy": 0.8888888888888888,
+      "macro avg": {
+        "precision": 0.8257917932714681,
+        "recall": 0.8203049036137054,
+        "f1-score": 0.8228354978354978,
+        "support": 144.0
+      },
+      "weighted avg": {
+        "precision": 0.8877095252434005,
+        "recall": 0.8888888888888888,
+        "f1-score": 0.8880704365079364,
+        "support": 144.0
+      }
+    }
+  },
+  "feature_importance": {
+    "diarrhoea_cases": 0.2249,
+    "waterborne_cases": 0.1818,
+    "avg_turbidity": 0.1713,
+    "avg_tds": 0.115,
+    "unsafe_water_reports": 0.0775,
+    "avg_ph": 0.0631,
+    "sanitation_complaints": 0.0612,
+    "avg_temp_c": 0.0539,
+    "rainfall_mm": 0.0513
+  },
+  "trained_at": "2026-12-05T09:28:49.988085+00:00",
+  "disclaimer": "Trained on synthetic demonstration data for prototype and testing purposes. Predictions are decision-support risk indicators, not medical diagnoses."
+}

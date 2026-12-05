@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SwasthyaSetu — Offline</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #F8FCFA;
+        color: #183B36;
+        display: flex;
+        min-height: 100vh;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .card {
+        max-width: 420px;
+        background: #FFFFFF;
+        border: 1px solid #D1EAE2;
+        border-radius: 20px;
+        padding: 28px;
+        text-align: center;
+        box-shadow: 0 8px 24px rgba(15, 118, 110, 0.08);
+      }
+      h1 { color: #0F766E; font-size: 1.4rem; margin: 0 0 10px; }
+      p { color: #64748B; font-size: 0.95rem; line-height: 1.5; margin: 0 0 20px; }
+      button {
+        background: #0F766E;
+        color: #fff;
+        border: none;
+        border-radius: 10px;
+        padding: 12px 20px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>You are currently offline</h1>
+      <p>
+        SwasthyaSetu cannot reach the server right now. Please reconnect to the internet to submit
+        reports or view the latest community health advisories.
+      </p>
+      <button onclick="window.location.reload()">Try Again</button>
+    </div>
+  </body>
+</html>

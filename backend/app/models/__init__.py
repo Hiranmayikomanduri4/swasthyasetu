@@ -1,0 +1,31 @@
+from app.models.entities import (
+    AlertReadStatus,
+    AuthorityActivityLog,
+    CitizenProfile,
+    HealthAlert,
+    OfficialRemark,
+    OutbreakObservation,
+    OutbreakPrediction,
+    Report,
+    ReportImage,
+    ReportStatusHistory,
+    User,
+    Ward,
+    WaterQualityRecord,
+)
+
+__all__ = [
+    "Ward",
+    "User",
+    "CitizenProfile",
+    "Report",
+    "ReportImage",
+    "ReportStatusHistory",
+    "OfficialRemark",
+    "OutbreakObservation",
+    "OutbreakPrediction",
+    "WaterQualityRecord",
+    "HealthAlert",
+    "AlertReadStatus",
+    "AuthorityActivityLog",
+]
