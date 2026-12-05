@@ -3,11 +3,14 @@ import { Link } from 'react-router-dom';
 import { Calendar, ClipboardList, MapPin, MessageSquare, PlusCircle, RefreshCw } from 'lucide-react';
 import { ReportProgressTracker } from '../../components/ReportProgressTracker';
 import { RiskBadge, StatusBadge } from '../../components/RiskBadge';
+import { useVoiceLanguage } from '../../context/VoiceLanguageContext';
+import { translateCategory, translateStatus } from '../../i18n/translations';
 import { api, extractErrorMessage } from '../../services/api';
 import { isSupabaseRealtimeConfigured, supabaseClient } from '../../services/supabase';
 import { PaginatedReports, ReportItem } from '../../types';
 
 export const CitizenMyReportsPage: React.FC = () => {
+  const { t } = useVoiceLanguage();
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [stats, setStats] = useState({ total: 0, pending: 0, resolved: 0 });
   const [statusFilter, setStatusFilter] = useState('');
@@ -25,7 +28,7 @@ export const CitizenMyReportsPage: React.FC = () => {
         setStats(res.data.stats);
       }
     } catch (err) {
-      setError(extractErrorMessage(err, 'Unable to load your submitted reports.'));
+      setError(extractErrorMessage(err, t.citizen.myReports.loadError));
     } finally {
       setLoading(false);
     }
@@ -58,10 +61,10 @@ export const CitizenMyReportsPage: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[#183B36]">My Reports</h1>
-          <p className="text-sm text-[#64748B]">
-            Track your private sanitation &amp; water submissions through every official stage.
-          </p>
+          <h1 className="text-xl sm:text-2xl font-bold text-[#183B36]">
+            {t.citizen.myReports.title}
+          </h1>
+          <p className="text-sm text-[#64748B]">{t.citizen.myReports.subtitle}</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -74,14 +77,14 @@ export const CitizenMyReportsPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCEEE8] bg-white px-3 py-2 text-xs font-semibold text-[#0F766E] hover:bg-[#EAF7F3]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
+            {t.common.refresh}
           </button>
           <Link
             to="/citizen/report"
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0D625B]"
           >
             <PlusCircle className="h-3.5 w-3.5" />
-            New Report
+            {t.citizen.myReports.newReport}
           </Link>
         </div>
       </div>
@@ -89,15 +92,17 @@ export const CitizenMyReportsPage: React.FC = () => {
       {/* Statistics Cards */}
       <div className="grid grid-cols-3 gap-3">
         <div className="rounded-2xl border border-[#DCEEE8] bg-white p-4 shadow-card">
-          <div className="text-xs font-semibold text-[#64748B]">Total Reports</div>
+          <div className="text-xs font-semibold text-[#64748B]">
+            {t.citizen.myReports.totalReports}
+          </div>
           <div className="mt-1 text-2xl font-extrabold text-[#183B36]">{stats.total}</div>
         </div>
         <div className="rounded-2xl border border-[#F7DCA8] bg-[#FEF7EA]/70 p-4 shadow-card">
-          <div className="text-xs font-semibold text-[#B57214]">Pending</div>
+          <div className="text-xs font-semibold text-[#B57214]">{t.citizen.myReports.pending}</div>
           <div className="mt-1 text-2xl font-extrabold text-[#B57214]">{stats.pending}</div>
         </div>
         <div className="rounded-2xl border border-[#B7E8D4] bg-[#E6F7F0]/70 p-4 shadow-card">
-          <div className="text-xs font-semibold text-[#1D7A54]">Resolved</div>
+          <div className="text-xs font-semibold text-[#1D7A54]">{t.citizen.myReports.resolved}</div>
           <div className="mt-1 text-2xl font-extrabold text-[#1D7A54]">{stats.resolved}</div>
         </div>
       </div>
@@ -116,7 +121,7 @@ export const CitizenMyReportsPage: React.FC = () => {
                   : 'border border-[#DCEEE8] bg-white text-[#64748B] hover:border-[#14B8A6]'
               }`}
             >
-              {st || 'All'}
+              {st ? translateStatus(st, t) : t.common.all}
             </button>
           )
         )}
@@ -138,16 +143,14 @@ export const CitizenMyReportsPage: React.FC = () => {
       ) : reports.length === 0 ? (
         <div className="rounded-2xl border border-[#DCEEE8] bg-white p-8 text-center space-y-3">
           <ClipboardList className="h-10 w-10 text-[#94C9BE] mx-auto" />
-          <div className="text-base font-bold text-[#183B36]">No reports found</div>
-          <p className="text-sm text-[#64748B]">
-            Submit an unsafe water or sanitation issue to start tracking resolution progress here.
-          </p>
+          <div className="text-base font-bold text-[#183B36]">{t.citizen.myReports.emptyTitle}</div>
+          <p className="text-sm text-[#64748B]">{t.citizen.myReports.emptyDesc}</p>
           <Link
             to="/citizen/report"
             className="inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-4 py-2.5 text-xs font-semibold text-white"
           >
             <PlusCircle className="h-4 w-4" />
-            Report an Issue
+            {t.citizen.myReports.reportIssueBtn}
           </Link>
         </div>
       ) : (
@@ -163,11 +166,13 @@ export const CitizenMyReportsPage: React.FC = () => {
                     <span className="font-mono text-xs font-bold text-[#0F766E] bg-[#EAF7F3] px-2.5 py-0.5 rounded-lg">
                       {report.report_code}
                     </span>
-                    <span className="text-xs font-semibold text-[#183B36]">{report.category}</span>
+                    <span className="text-xs font-semibold text-[#183B36]">
+                      {translateCategory(report.category, t)}
+                    </span>
                     <RiskBadge level={report.severity} size="sm" />
                     {report.is_demo_data && (
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#64748B]">
-                        Demo Record
+                        {t.common.demoRecord}
                       </span>
                     )}
                   </div>
@@ -184,7 +189,7 @@ export const CitizenMyReportsPage: React.FC = () => {
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5" />
-                  Submitted {new Date(report.created_at).toLocaleString()}
+                  {t.citizen.myReports.submittedPrefix} {new Date(report.created_at).toLocaleString()}
                 </span>
               </div>
 
@@ -214,7 +219,7 @@ export const CitizenMyReportsPage: React.FC = () => {
                 <div className="rounded-xl border border-[#DCEEE8] bg-[#EAF7F3]/50 p-3 space-y-2">
                   <div className="text-xs font-bold text-[#0F766E] flex items-center gap-1.5">
                     <MessageSquare className="h-3.5 w-3.5" />
-                    Official Remarks
+                    {t.citizen.myReports.officialRemarks}
                   </div>
                   {report.remarks.map((rem) => (
                     <div key={rem.id} className="text-xs text-[#183B36]">

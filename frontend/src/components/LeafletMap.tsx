@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
+import { useVoiceLanguage } from '../context/VoiceLanguageContext';
 
 export interface MapMarkerItem {
   id: string;
@@ -48,6 +49,7 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
   onPickLocation,
   heightClass = 'h-72 sm:h-80',
 }) => {
+  const { t } = useVoiceLanguage();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
@@ -119,10 +121,10 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
         fillColor: '#14B8A6',
         fillOpacity: 0.75,
       })
-        .bindPopup('Selected Report Location')
+        .bindPopup(t.common.map.selectedLocation)
         .addTo(map);
     }
-  }, [pickedCoords]);
+  }, [pickedCoords, t.common.map.selectedLocation]);
 
   useEffect(() => {
     const group = layerGroupRef.current;
@@ -169,7 +171,7 @@ export const LeafletMap: React.FC<LeafletMapProps> = ({
     <div
       ref={containerRef}
       className={`w-full ${heightClass} rounded-2xl border border-[#D4EAE3] overflow-hidden bg-[#EAF7F3]`}
-      aria-label="Interactive ward and reports map"
+      aria-label={t.common.map.ariaLabel}
     />
   );
 };

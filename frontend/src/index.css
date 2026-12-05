@@ -15,7 +15,7 @@
 }
 
 .leaflet-container {
-  font-family: 'Plus Jakarta Sans', Inter, system-ui, sans-serif;
+  font-family: 'Plus Jakarta Sans', 'Noto Sans Telugu', Inter, system-ui, sans-serif;
   z-index: 1;
 }
 

@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { AuthProvider } from './context/AuthContext';
+import { VoiceLanguageProvider } from './context/VoiceLanguageContext';
 import { AuthorityLayout } from './layouts/AuthorityLayout';
 import { CitizenLayout } from './layouts/CitizenLayout';
 import { LandingPage } from './pages/LandingPage';
@@ -9,6 +10,7 @@ import { AuthorityAlertsPage } from './pages/authority/AuthorityAlertsPage';
 import { AuthorityAnalyticsPage } from './pages/authority/AuthorityAnalyticsPage';
 import { AuthorityDashboardPage } from './pages/authority/AuthorityDashboardPage';
 import { AuthorityLoginPage } from './pages/authority/AuthorityLoginPage';
+import { AuthorityMunicipalitiesPage } from './pages/authority/AuthorityMunicipalitiesPage';
 import { AuthorityProfilePage } from './pages/authority/AuthorityProfilePage';
 import { AuthorityReportsPage } from './pages/authority/AuthorityReportsPage';
 import { AuthorityWardsPage } from './pages/authority/AuthorityWardsPage';
@@ -25,7 +27,8 @@ import { CitizenReportPage } from './pages/citizen/CitizenReportPage';
 export const App: React.FC = () => {
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <VoiceLanguageProvider>
+        <BrowserRouter>
         <Routes>
           {/* Public Landing Page */}
           <Route path="/" element={<LandingPage />} />
@@ -66,6 +69,7 @@ export const App: React.FC = () => {
           >
             <Route index element={<Navigate to="/authority/dashboard" replace />} />
             <Route path="dashboard" element={<AuthorityDashboardPage />} />
+            <Route path="municipalities" element={<AuthorityMunicipalitiesPage />} />
             <Route path="wards" element={<AuthorityWardsPage />} />
             <Route path="reports" element={<AuthorityReportsPage />} />
             <Route path="analytics" element={<AuthorityAnalyticsPage />} />
@@ -77,7 +81,8 @@ export const App: React.FC = () => {
           {/* Fallback */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </BrowserRouter>
+        </BrowserRouter>
+      </VoiceLanguageProvider>
     </AuthProvider>
   );
 };

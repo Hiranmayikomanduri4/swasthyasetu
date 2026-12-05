@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "SwasthyaSetu API"
     APP_VERSION: str = "1.0.0"
     ENVIRONMENT: str = "development"
+    SEED_DEMO_DATA: Optional[bool] = None
     SECRET_KEY: str = "swasthyasetu-local-dev-secret-change-in-production-9f8e7d6c"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
 
@@ -57,6 +58,18 @@ class Settings(BaseSettings):
     @property
     def is_sqlite(self) -> bool:
         return self.effective_database_url.startswith("sqlite")
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() in {"prod", "production"}
+
+    @property
+    def should_seed_demo_data(self) -> bool:
+        if self.is_production:
+            return False
+        if self.SEED_DEMO_DATA is not None:
+            return bool(self.SEED_DEMO_DATA)
+        return True
 
     @property
     def supabase_enabled(self) -> bool:

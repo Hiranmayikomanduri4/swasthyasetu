@@ -14,9 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import { LeafletMap } from '../../components/LeafletMap';
+import { LocationHierarchySelector } from '../../components/LocationHierarchySelector';
+import { VoiceInputButton } from '../../components/VoiceInputButton';
 import { useAuth } from '../../context/AuthContext';
+import { useVoiceLanguage } from '../../context/VoiceLanguageContext';
+import { translateCategory, translateStatus } from '../../i18n/translations';
 import { api, extractErrorMessage } from '../../services/api';
-import { ReportCategory, ReportItem, ReportSeverity, Ward } from '../../types';
+import { Municipality, PaginatedMunicipalities, ReportCategory, ReportItem, ReportSeverity, Ward } from '../../types';
 
 interface ReportFormValues {
   ward_id: string;
@@ -27,18 +31,23 @@ interface ReportFormValues {
   description: string;
 }
 
-const CATEGORIES: { value: ReportCategory; label: string; desc: string; icon: React.FC<{ className?: string }> }[] = [
-  { value: 'Unsafe Water', label: 'Unsafe Water', desc: 'Muddy, smelly, or contaminated tap/well', icon: Droplets },
-  { value: 'Garbage Pileup', label: 'Garbage Pileup', desc: 'Overflowing bins or uncollected waste', icon: Trash2 },
-  { value: 'Open Drainage', label: 'Open Drainage', desc: 'Blocked drain or sewage overflow', icon: Waves },
-  { value: 'Other Hazard', label: 'Other Hazard', desc: 'Stagnant puddles or vector breeding', icon: AlertTriangle },
-];
+type GpsStatusKey = 'detecting' | 'unsupported' | 'requesting' | 'captured' | 'denied' | 'customPin';
+
+const CATEGORY_ICONS: Record<ReportCategory, React.FC<{ className?: string }>> = {
+  'Unsafe Water': Droplets,
+  'Garbage Pileup': Trash2,
+  'Open Drainage': Waves,
+  'Other Hazard': AlertTriangle,
+};
 
 export const CitizenReportPage: React.FC = () => {
   const { user } = useAuth();
+  const { t } = useVoiceLanguage();
+  const [municipalities, setMunicipalities] = useState<Municipality[]>([]);
+  const [municipalityId, setMunicipalityId] = useState<string>(() => user?.municipality_id || '');
   const [wards, setWards] = useState<Ward[]>([]);
-  const [coords, setCoords] = useState<{ lat: number; lng: number }>({ lat: 17.392, lng: 78.481 });
-  const [gpsStatus, setGpsStatus] = useState<string>('Detecting GPS location...');
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsStatusKey, setGpsStatusKey] = useState<GpsStatusKey>('detecting');
   const [gpsManualMode, setGpsManualMode] = useState(false);
 
   const [photoFile, setPhotoFile] = useState<File | null>(null);
@@ -66,36 +75,73 @@ export const CitizenReportPage: React.FC = () => {
 
   const selectedWardId = watch('ward_id');
   const selectedCategory = watch('category');
+  const locationTextValue = watch('location_text') || '';
+  const titleValue = watch('title') || '';
+  const descriptionValue = watch('description') || '';
 
   useEffect(() => {
-    api.get<Ward[]>('/wards').then((res) => {
-      setWards(res.data);
-      const defaultWard = res.data.find((w) => w.id === user?.ward_id) || res.data[0];
-      if (defaultWard) {
-        setValue('ward_id', defaultWard.id);
-        setCoords({ lat: defaultWard.center_lat, lng: defaultWard.center_lng });
-      }
-    });
-  }, [setValue, user?.ward_id]);
+    api
+      .get<PaginatedMunicipalities>('/municipalities', {
+        params: { active_only: true, page_size: 200 },
+      })
+      .then((res) => {
+        const list = Array.isArray(res.data?.items) ? res.data.items : [];
+        setMunicipalities(list);
+        if (!municipalityId && user?.municipality_id) {
+          setMunicipalityId(user.municipality_id);
+        }
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.municipality_id]);
+
+  useEffect(() => {
+    if (!municipalityId) {
+      setWards([]);
+      return;
+    }
+    api
+      .get<Ward[]>(`/municipalities/${municipalityId}/wards`)
+      .then((res) => {
+        const list = Array.isArray(res.data) ? res.data : [];
+        setWards(list);
+        const matchUserWard = list.find((w) => w.id === user?.ward_id);
+        const nextWard = matchUserWard || list[0];
+        if (nextWard) {
+          setValue('ward_id', nextWard.id);
+          if (
+            gpsManualMode &&
+            nextWard.center_lat != null &&
+            nextWard.center_lng != null
+          ) {
+            setCoords({ lat: nextWard.center_lat, lng: nextWard.center_lng });
+          }
+        } else {
+          setValue('ward_id', '');
+        }
+      })
+      .catch(() => setWards([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [municipalityId, user?.ward_id]);
 
   const requestGps = () => {
     if (!navigator.geolocation) {
-      setGpsStatus('GPS is not supported on this browser. Please tap the map or select your ward.');
+      setGpsStatusKey('unsupported');
       setGpsManualMode(true);
       return;
     }
-    setGpsStatus('Requesting device GPS coordinates...');
+    setGpsStatusKey('requesting');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setCoords({
           lat: Number(pos.coords.latitude.toFixed(6)),
           lng: Number(pos.coords.longitude.toFixed(6)),
         });
-        setGpsStatus('GPS coordinates captured accurately.');
+        setGpsStatusKey('captured');
         setGpsManualMode(false);
       },
       () => {
-        setGpsStatus('Location permission denied or unavailable. Tap the map below to set location manually.');
+        setGpsStatusKey('denied');
         setGpsManualMode(true);
       },
       { enableHighAccuracy: true, timeout: 8000 }
@@ -106,13 +152,32 @@ export const CitizenReportPage: React.FC = () => {
     requestGps();
   }, []);
 
+  const gpsStatusTextMap: Record<GpsStatusKey, string> = {
+    detecting: t.citizen.report.gpsDetecting,
+    unsupported: t.citizen.report.gpsUnsupported,
+    requesting: t.citizen.report.gpsRequesting,
+    captured: t.citizen.report.gpsCaptured,
+    denied: t.citizen.report.gpsDenied,
+    customPin: t.citizen.report.gpsCustomPin,
+  };
+
   const handleWardChange = (wardId: string) => {
     setValue('ward_id', wardId);
     const ward = wards.find((w) => w.id === wardId);
-    if (ward && gpsManualMode) {
+    if (ward && gpsManualMode && ward.center_lat != null && ward.center_lng != null) {
       setCoords({ lat: ward.center_lat, lng: ward.center_lng });
     }
   };
+
+  const activeWardObj = wards.find((w) => w.id === selectedWardId);
+  const activeMuniObj = municipalities.find((m) => m.id === municipalityId);
+  const mapCenter: [number, number] = coords
+    ? [coords.lat, coords.lng]
+    : activeWardObj?.center_lat != null && activeWardObj?.center_lng != null
+    ? [activeWardObj.center_lat, activeWardObj.center_lng]
+    : activeMuniObj?.center_lat != null && activeMuniObj?.center_lng != null
+    ? [activeMuniObj.center_lat, activeMuniObj.center_lng]
+    : [16.5062, 80.648];
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -130,8 +195,17 @@ export const CitizenReportPage: React.FC = () => {
 
   const onSubmit = async (values: ReportFormValues) => {
     setSubmitError(null);
+    if (!values.ward_id) {
+      setSubmitError(t.auth.wardRequiredMsg);
+      return;
+    }
+    if (!coords) {
+      setSubmitError(t.common.coordinatesUnavailable);
+      return;
+    }
     try {
       const formData = new FormData();
+      if (municipalityId) formData.append('municipality_id', municipalityId);
       formData.append('ward_id', values.ward_id);
       formData.append('category', values.category);
       formData.append('severity', values.severity);
@@ -156,7 +230,7 @@ export const CitizenReportPage: React.FC = () => {
         description: '',
       });
     } catch (err) {
-      setSubmitError(extractErrorMessage(err, 'Failed to submit report. Please try again.'));
+      setSubmitError(extractErrorMessage(err, t.citizen.report.submitError));
     }
   };
 
@@ -168,29 +242,33 @@ export const CitizenReportPage: React.FC = () => {
         </div>
         <div className="space-y-1">
           <span className="inline-block rounded-full bg-[#EAF7F3] px-3 py-1 text-xs font-bold text-[#0F766E]">
-            Report ID: {submittedReport.report_code}
+            {t.citizen.report.successReportId} {submittedReport.report_code}
           </span>
           <h1 className="text-2xl font-bold text-[#183B36] pt-1">
-            Issue Submitted Successfully
+            {t.citizen.report.successTitle}
           </h1>
           <p className="text-sm text-[#64748B]">
-            Your report has been logged for <strong>{submittedReport.ward_name}</strong> and queued
-            for official verification.
+            {t.citizen.report.successBodyPrefix} <strong>{submittedReport.ward_name}</strong>{' '}
+            {t.citizen.report.successBodySuffix}
           </p>
         </div>
 
         <div className="rounded-2xl border border-[#DCEEE8] bg-[#F8FCFA] p-4 text-left text-xs sm:text-sm space-y-1.5">
           <div>
-            <span className="font-semibold text-[#64748B]">Category:</span>{' '}
-            <span className="font-semibold text-[#183B36]">{submittedReport.category}</span>
+            <span className="font-semibold text-[#64748B]">{t.citizen.report.successCategory}</span>{' '}
+            <span className="font-semibold text-[#183B36]">
+              {translateCategory(submittedReport.category, t)}
+            </span>
           </div>
           <div>
-            <span className="font-semibold text-[#64748B]">Location:</span>{' '}
+            <span className="font-semibold text-[#64748B]">{t.citizen.report.successLocation}</span>{' '}
             <span className="text-[#183B36]">{submittedReport.location_text}</span>
           </div>
           <div>
-            <span className="font-semibold text-[#64748B]">Current Status:</span>{' '}
-            <span className="font-semibold text-[#0F766E]">{submittedReport.status}</span>
+            <span className="font-semibold text-[#64748B]">{t.citizen.report.successStatus}</span>{' '}
+            <span className="font-semibold text-[#0F766E]">
+              {translateStatus(submittedReport.status, t)}
+            </span>
           </div>
         </div>
 
@@ -199,14 +277,14 @@ export const CitizenReportPage: React.FC = () => {
             to="/citizen/my-reports"
             className="rounded-xl bg-[#0F766E] px-5 py-3 text-sm font-semibold text-white hover:bg-[#0D625B]"
           >
-            Track in My Reports
+            {t.citizen.report.trackInMyReports}
           </Link>
           <button
             type="button"
             onClick={() => setSubmittedReport(null)}
             className="rounded-xl border border-[#CFE4DD] bg-white px-5 py-3 text-sm font-semibold text-[#0F766E] hover:bg-[#EAF7F3]"
           >
-            Submit Another Report
+            {t.citizen.report.submitAnother}
           </button>
         </div>
       </div>
@@ -216,10 +294,8 @@ export const CitizenReportPage: React.FC = () => {
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-[#183B36]">Report an Issue</h1>
-        <p className="text-sm text-[#64748B] mt-1">
-          Share water quality or sanitation hazards with local health authorities.
-        </p>
+        <h1 className="text-xl sm:text-2xl font-bold text-[#183B36]">{t.citizen.report.title}</h1>
+        <p className="text-sm text-[#64748B] mt-1">{t.citizen.report.subtitle}</p>
       </div>
 
       {submitError && (
@@ -234,32 +310,33 @@ export const CitizenReportPage: React.FC = () => {
       >
         {/* Step 1: Issue Category */}
         <div className="space-y-2.5">
-          <label className="block text-sm font-bold text-[#183B36]">1. Select Issue Category *</label>
+          <label className="block text-sm font-bold text-[#183B36]">{t.citizen.report.step1}</label>
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-            {CATEGORIES.map((cat) => {
-              const active = selectedCategory === cat.value;
+            {t.citizen.report.categories.map((cat) => {
+              const catVal = cat.value as ReportCategory;
+              const Icon = CATEGORY_ICONS[catVal];
+              const active = selectedCategory === catVal;
               return (
                 <button
                   key={cat.value}
                   type="button"
                   onClick={() => {
-                    setValue('category', cat.value);
+                    setValue('category', catVal);
                     setValue(
                       'severity',
-                      cat.value === 'Unsafe Water' || cat.value === 'Open Drainage'
+                      catVal === 'Unsafe Water' || catVal === 'Open Drainage'
                         ? 'High'
-                        : cat.value === 'Garbage Pileup'
-                        ? 'Medium'
-                        : 'Low'
+                        : catVal === 'Garbage Pileup'
+                          ? 'Medium'
+                          : 'Low'
                     );
                   }}
-                  className={`rounded-2xl border p-3.5 text-left transition-all ${
-                    active
+                  className={`rounded-2xl border p-3.5 text-left transition-all ${active
                       ? 'border-[#0F766E] bg-[#EAF7F3] ring-2 ring-[#14B8A6]/30'
                       : 'border-[#DCEEE8] bg-[#F8FCFA] hover:border-[#14B8A6]'
-                  }`}
+                    }`}
                 >
-                  <cat.icon
+                  <Icon
                     className={`h-5 w-5 mb-1.5 ${active ? 'text-[#0F766E]' : 'text-[#64748B]'}`}
                   />
                   <div className="text-xs sm:text-sm font-bold text-[#183B36]">{cat.label}</div>
@@ -272,20 +349,18 @@ export const CitizenReportPage: React.FC = () => {
 
         {/* Step 2: Photo Upload / Camera Capture */}
         <div className="space-y-2.5">
-          <label className="block text-sm font-bold text-[#183B36]">
-            2. Upload Photograph / Camera Capture
-          </label>
+          <label className="block text-sm font-bold text-[#183B36]">{t.citizen.report.step2}</label>
           {photoPreview ? (
             <div className="relative rounded-2xl border border-[#CFE4DD] overflow-hidden bg-[#F8FCFA]">
               <img
                 src={photoPreview}
-                alt="Selected issue preview"
+                alt={t.citizen.report.selectedPreviewAlt}
                 className="w-full max-h-64 object-cover"
               />
               <button
                 type="button"
                 onClick={clearPhoto}
-                aria-label="Remove photograph"
+                aria-label={t.citizen.report.removePhotoAria}
                 className="absolute top-3 right-3 rounded-full bg-white/90 p-2 text-[#DC5555] shadow hover:bg-white"
               >
                 <X className="h-4 w-4" />
@@ -293,12 +368,12 @@ export const CitizenReportPage: React.FC = () => {
             </div>
           ) : (
             <div className="grid sm:grid-cols-2 gap-3">
-              <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#BFE3D8] bg-[#F8FCFA] p-5 cursor-pointer hover:bg-[#EAF7F3]/60 transition-colors">
+              <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#BFE3D8] bg-[#F8FCFA] p-5 cursor-pointer hover:bg-[#EAF7F3]/60 transition-colors text-center">
                 <Camera className="h-6 w-6 text-[#0F766E]" />
                 <span className="text-xs sm:text-sm font-semibold text-[#0F766E]">
-                  Take Photo (Mobile Camera)
+                  {t.citizen.report.takePhoto}
                 </span>
-                <span className="text-[11px] text-[#64748B]">Opens device camera</span>
+                <span className="text-[11px] text-[#64748B]">{t.citizen.report.opensCamera}</span>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -308,12 +383,12 @@ export const CitizenReportPage: React.FC = () => {
                 />
               </label>
 
-              <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#CFE4DD] bg-[#F8FCFA] p-5 cursor-pointer hover:bg-[#EAF7F3]/60 transition-colors">
+              <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#CFE4DD] bg-[#F8FCFA] p-5 cursor-pointer hover:bg-[#EAF7F3]/60 transition-colors text-center">
                 <Upload className="h-6 w-6 text-[#14B8A6]" />
                 <span className="text-xs sm:text-sm font-semibold text-[#183B36]">
-                  Choose from Gallery
+                  {t.citizen.report.chooseGallery}
                 </span>
-                <span className="text-[11px] text-[#64748B]">JPG, PNG, WEBP up to 8 MB</span>
+                <span className="text-[11px] text-[#64748B]">{t.citizen.report.galleryHint}</span>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -328,88 +403,136 @@ export const CitizenReportPage: React.FC = () => {
         {/* Step 3: Ward, Location & GPS */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-sm font-bold text-[#183B36]">3. Location &amp; Ward *</label>
+            <label className="text-sm font-bold text-[#183B36]">{t.citizen.report.step3}</label>
             <button
               type="button"
               onClick={requestGps}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#EAF7F3] px-3 py-1.5 text-xs font-semibold text-[#0F766E] hover:bg-[#D5EFE7]"
             >
               <Navigation className="h-3.5 w-3.5" />
-              <span>Detect GPS</span>
+              <span>{t.citizen.report.detectGps}</span>
             </button>
           </div>
 
           <div className="rounded-xl border border-[#DCEEE8] bg-[#F8FCFA] px-3.5 py-2.5 text-xs text-[#476761] flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5">
               <MapPin className="h-4 w-4 text-[#0F766E] shrink-0" />
-              <span>{gpsStatus}</span>
+              <span>{gpsStatusTextMap[gpsStatusKey]}</span>
             </span>
             <span className="font-mono text-[11px] text-[#0F766E]">
-              {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}
+              {coords ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` : t.common.coordinatesUnavailable}
             </span>
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-[#183B36] mb-1">Ward *</label>
-              <select
-                value={selectedWardId}
-                onChange={(e) => handleWardChange(e.target.value)}
-                className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
-              >
-                {wards.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
+          {!user?.municipality_id ? (
+            <LocationHierarchySelector
+              municipalityId={municipalityId}
+              wardId={selectedWardId}
+              onMunicipalityChange={(mId) => {
+                setMunicipalityId(mId);
+                setValue('ward_id', '');
+              }}
+              onWardChange={(wId) => handleWardChange(wId)}
+              showGeolocationHelper={false}
+            />
+          ) : (
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#183B36] mb-1">
+                  {t.common.location.municipalityLabel}
+                </label>
+                <select
+                  value={municipalityId}
+                  onChange={(e) => {
+                    setMunicipalityId(e.target.value);
+                    setValue('ward_id', '');
+                  }}
+                  className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
+                >
+                  <option value="">{t.common.location.selectMunicipality}</option>
+                  {municipalities.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#183B36] mb-1">
+                  {t.citizen.report.wardLabel}
+                </label>
+                <select
+                  value={selectedWardId}
+                  disabled={!municipalityId || wards.length === 0}
+                  onChange={(e) => handleWardChange(e.target.value)}
+                  className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none disabled:bg-slate-50"
+                >
+                  {wards.length === 0 ? (
+                    <option value="">{t.common.location.noVerifiedWardsTitle}</option>
+                  ) : (
+                    wards.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
             </div>
+          )}
 
-            <div>
-              <label className="block text-xs font-semibold text-[#183B36] mb-1">
-                Perceived Severity
-              </label>
-              <select
-                {...register('severity')}
-                className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
-              >
-                <option value="High">High — Urgent health risk</option>
-                <option value="Medium">Medium — Needs timely attention</option>
-                <option value="Low">Low — Preventive cleanup</option>
-              </select>
-            </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#183B36] mb-1">
+              {t.citizen.report.severityLabel}
+            </label>
+            <select
+              {...register('severity')}
+              className="w-full sm:w-56 rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
+            >
+              <option value="High">{t.citizen.report.severityHigh}</option>
+              <option value="Medium">{t.citizen.report.severityMedium}</option>
+              <option value="Low">{t.citizen.report.severityLow}</option>
+            </select>
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-[#183B36] mb-1">
-              Street / Landmark / Spot Description *
+              {t.citizen.report.landmarkLabel}
             </label>
-            <input
-              type="text"
-              placeholder="e.g., Handpump #4 near Primary School Gate"
-              {...register('location_text', {
-                required: 'Please provide a specific street or landmark',
-                minLength: { value: 3, message: 'At least 3 characters' },
-              })}
-              className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
-            />
+            <div className="flex items-start gap-2">
+              <input
+                type="text"
+                placeholder={t.citizen.report.landmarkPlaceholder}
+                {...register('location_text', {
+                  required: t.citizen.report.landmarkRequired,
+                  minLength: { value: 3, message: t.citizen.report.landmarkMinLength },
+                })}
+                className="flex-1 min-w-0 rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
+              />
+              <VoiceInputButton
+                value={locationTextValue}
+                onChangeValue={(val) =>
+                  setValue('location_text', val, { shouldDirty: true, shouldValidate: true })
+                }
+                fieldLabel={t.citizen.report.landmarkVoiceLabel}
+                showLangToggle
+              />
+            </div>
             {errors.location_text && (
               <p className="mt-1 text-xs text-[#DC5555]">{errors.location_text.message}</p>
             )}
           </div>
 
           <div>
-            <div className="text-xs text-[#64748B] mb-1.5">
-              Tap anywhere on the map to adjust the exact pin location:
-            </div>
+            <div className="text-xs text-[#64748B] mb-1.5">{t.citizen.report.mapHint}</div>
             <LeafletMap
-              center={[coords.lat, coords.lng]}
-              zoom={15}
+              center={mapCenter}
+              zoom={coords ? 15 : 11}
               pickable
               pickedCoords={coords}
               onPickLocation={(lat, lng) => {
                 setCoords({ lat, lng });
-                setGpsStatus('Custom pin location selected on map.');
+                setGpsStatusKey('customPin');
               }}
               heightClass="h-52 sm:h-60"
             />
@@ -420,26 +543,45 @@ export const CitizenReportPage: React.FC = () => {
         <div className="space-y-3">
           <div>
             <label className="block text-xs font-semibold text-[#183B36] mb-1">
-              Short Summary Title (Optional)
+              {t.citizen.report.titleLabel}
             </label>
-            <input
-              type="text"
-              placeholder="Auto-generated if left blank"
-              {...register('title')}
-              className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
-            />
+            <div className="flex items-start gap-2">
+              <input
+                type="text"
+                placeholder={t.citizen.report.titlePlaceholder}
+                {...register('title')}
+                className="flex-1 min-w-0 rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
+              />
+              <VoiceInputButton
+                value={titleValue}
+                onChangeValue={(val) =>
+                  setValue('title', val, { shouldDirty: true, shouldValidate: true })
+                }
+                fieldLabel={t.citizen.report.titleVoiceLabel}
+              />
+            </div>
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-[#183B36] mb-1">
-              Additional Details (Optional)
+              {t.citizen.report.detailsLabel}
             </label>
-            <textarea
-              rows={3}
-              placeholder="Describe odor, color, duration, or number of households affected..."
-              {...register('description')}
-              className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
-            />
+            <div className="flex items-start gap-2">
+              <textarea
+                rows={3}
+                placeholder={t.citizen.report.detailsPlaceholder}
+                {...register('description')}
+                className="flex-1 min-w-0 rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
+              />
+              <VoiceInputButton
+                value={descriptionValue}
+                onChangeValue={(val) =>
+                  setValue('description', val, { shouldDirty: true, shouldValidate: true })
+                }
+                fieldLabel={t.citizen.report.detailsVoiceLabel}
+                showLangToggle
+              />
+            </div>
           </div>
         </div>
 
@@ -448,7 +590,7 @@ export const CitizenReportPage: React.FC = () => {
           disabled={isSubmitting}
           className="w-full rounded-xl bg-[#0F766E] py-3.5 text-sm sm:text-base font-semibold text-white hover:bg-[#0D625B] disabled:opacity-60 transition-colors shadow-soft"
         >
-          {isSubmitting ? 'Submitting Report...' : 'Submit Report to Health Authority'}
+          {isSubmitting ? t.citizen.report.submittingBtn : t.citizen.report.submitBtn}
         </button>
       </form>
     </div>

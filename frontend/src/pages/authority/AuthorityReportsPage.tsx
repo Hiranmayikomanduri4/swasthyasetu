@@ -10,10 +10,16 @@ import {
   X,
 } from 'lucide-react';
 import { RiskBadge, StatusBadge } from '../../components/RiskBadge';
+import { VoiceInputButton } from '../../components/VoiceInputButton';
+import { useVoiceLanguage } from '../../context/VoiceLanguageContext';
+import { translateCategory, translateStatus } from '../../i18n/translations';
+import { useAuthorityScope } from '../../layouts/AuthorityLayout';
 import { api, extractErrorMessage } from '../../services/api';
 import { PaginatedReports, ReportItem, Ward } from '../../types';
 
 export const AuthorityReportsPage: React.FC = () => {
+  const { t } = useVoiceLanguage();
+  const { selectedMunicipalityId } = useAuthorityScope();
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [wards, setWards] = useState<Ward[]>([]);
   const [total, setTotal] = useState(0);
@@ -37,6 +43,7 @@ export const AuthorityReportsPage: React.FC = () => {
     setError(null);
     try {
       const params: Record<string, string | number> = { page: 1, page_size: 50 };
+      if (selectedMunicipalityId) params.municipality_id = selectedMunicipalityId;
       if (search.trim()) params.q = search.trim();
       if (wardFilter) params.ward_id = wardFilter;
       if (categoryFilter) params.category = categoryFilter;
@@ -51,24 +58,31 @@ export const AuthorityReportsPage: React.FC = () => {
         if (updated) setSelected(updated);
       }
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to fetch reports queue.'));
+      setError(extractErrorMessage(err, t.authority.reports.loadError));
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    api.get<Ward[]>('/wards').then((res) => setWards(res.data));
-  }, []);
+    setWardFilter('');
+    const params: Record<string, string> = {};
+    if (selectedMunicipalityId) params.municipality_id = selectedMunicipalityId;
+    api
+      .get<Ward[]>('/wards', { params })
+      .then((res) => setWards(Array.isArray(res.data) ? res.data : []))
+      .catch(() => setWards([]));
+  }, [selectedMunicipalityId]);
 
   useEffect(() => {
     loadReports();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wardFilter, categoryFilter, severityFilter, statusFilter]);
+  }, [selectedMunicipalityId, wardFilter, categoryFilter, severityFilter, statusFilter]);
 
   const handleExportCsv = async () => {
     try {
       const params: Record<string, string> = {};
+      if (selectedMunicipalityId) params.municipality_id = selectedMunicipalityId;
       if (search.trim()) params.q = search.trim();
       if (wardFilter) params.ward_id = wardFilter;
       if (categoryFilter) params.category = categoryFilter;
@@ -85,7 +99,7 @@ export const AuthorityReportsPage: React.FC = () => {
       a.remove();
       window.URL.revokeObjectURL(url);
     } catch (err) {
-      setError(extractErrorMessage(err, 'CSV export failed.'));
+      setError(extractErrorMessage(err, t.authority.reports.csvError));
     }
   };
 
@@ -107,10 +121,12 @@ export const AuthorityReportsPage: React.FC = () => {
       setActionNotes('');
       setRejectionReason('');
       setRejectingMode(false);
-      setToast(`Report ${res.data.report_code} updated to "${nextStatus}".`);
+      setToast(
+        `${t.authority.reports.toastStatusUpdatedPrefix} ${res.data.report_code} ${t.authority.reports.toastStatusUpdatedMid} "${translateStatus(nextStatus, t)}".`
+      );
       await loadReports();
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to update report status.'));
+      setError(extractErrorMessage(err, t.authority.reports.statusUpdateError));
     } finally {
       setUpdating(false);
     }
@@ -123,10 +139,10 @@ export const AuthorityReportsPage: React.FC = () => {
     try {
       await api.post(`/admin/reports/${selected.id}/remarks`, { remark: newRemark.trim() });
       setNewRemark('');
-      setToast('Official remark added.');
+      setToast(t.authority.reports.toastRemarkAdded);
       await loadReports();
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to add remark.'));
+      setError(extractErrorMessage(err, t.authority.reports.remarkError));
     } finally {
       setUpdating(false);
     }
@@ -137,11 +153,9 @@ export const AuthorityReportsPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#183B36]">
-            Citizen Reports Queue ({total})
+            {t.authority.reports.titlePrefix} ({total})
           </h1>
-          <p className="text-sm text-[#64748B]">
-            Verify incoming field reports, schedule corrective actions, and log resolutions.
-          </p>
+          <p className="text-sm text-[#64748B]">{t.authority.reports.subtitle}</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -151,7 +165,7 @@ export const AuthorityReportsPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#BFE3D8] bg-[#EAF7F3] px-3.5 py-2 text-xs font-semibold text-[#0F766E] hover:bg-[#D5EFE7]"
           >
             <Download className="h-3.5 w-3.5" />
-            Export CSV
+            {t.authority.reports.exportCsv}
           </button>
           <button
             type="button"
@@ -159,19 +173,19 @@ export const AuthorityReportsPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCEEE8] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F766E] hover:bg-[#EAF7F3]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
+            {t.common.refresh}
           </button>
         </div>
       </div>
 
       {toast && (
-        <div className="rounded-xl border border-[#B7E8D4] bg-[#E6F7F0] px-4 py-2.5 text-xs sm:text-sm font-medium text-[#1D7A54] flex items-center justify-between">
+        <div className="rounded-xl border border-[#B7E8D4] bg-[#E6F7F0] px-4 py-2.5 text-xs sm:text-sm font-medium text-[#1D7A54] flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4" />
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
             {toast}
           </span>
-          <button type="button" onClick={() => setToast(null)} className="text-xs underline">
-            Dismiss
+          <button type="button" onClick={() => setToast(null)} className="text-xs underline shrink-0">
+            {t.common.dismiss}
           </button>
         </div>
       )}
@@ -189,32 +203,41 @@ export const AuthorityReportsPage: React.FC = () => {
             e.preventDefault();
             loadReports();
           }}
-          className="lg:col-span-2 relative flex gap-2"
+          className="lg:col-span-2 relative flex items-start gap-2"
         >
-          <div className="relative flex-1">
-            <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="relative flex-1 min-w-0">
+            <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search ID, location, title..."
+              placeholder={t.authority.reports.searchPlaceholder}
+              aria-label={t.authority.reports.searchAria}
               className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] pl-9 pr-3 py-2 text-xs sm:text-sm focus:border-[#0F766E] focus:outline-none"
             />
           </div>
+          <VoiceInputButton
+            value={search}
+            onChangeValue={setSearch}
+            fieldLabel={t.authority.reports.searchVoiceLabel}
+            showLangToggle
+            size="sm"
+          />
           <button
             type="submit"
-            className="rounded-xl bg-[#0F766E] px-3 py-2 text-xs font-semibold text-white"
+            className="rounded-xl bg-[#0F766E] px-3 py-2 text-xs font-semibold text-white shrink-0"
           >
-            Search
+            {t.common.search}
           </button>
         </form>
 
         <select
+          aria-label={t.common.allWards}
           value={wardFilter}
           onChange={(e) => setWardFilter(e.target.value)}
           className="rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2 text-xs sm:text-sm"
         >
-          <option value="">All Wards</option>
+          <option value="">{t.common.allWards}</option>
           {wards.map((w) => (
             <option key={w.id} value={w.id}>
               {w.name}
@@ -223,61 +246,66 @@ export const AuthorityReportsPage: React.FC = () => {
         </select>
 
         <select
+          aria-label={t.common.allCategories}
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
           className="rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2 text-xs sm:text-sm"
         >
-          <option value="">All Categories</option>
-          <option value="Unsafe Water">Unsafe Water</option>
-          <option value="Garbage Pileup">Garbage Pileup</option>
-          <option value="Open Drainage">Open Drainage</option>
-          <option value="Other Hazard">Other Hazard</option>
+          <option value="">{t.common.allCategories}</option>
+          <option value="Unsafe Water">{t.common.categories['Unsafe Water']}</option>
+          <option value="Garbage Pileup">{t.common.categories['Garbage Pileup']}</option>
+          <option value="Open Drainage">{t.common.categories['Open Drainage']}</option>
+          <option value="Other Hazard">{t.common.categories['Other Hazard']}</option>
         </select>
 
         <select
+          aria-label={t.common.allSeverities}
           value={severityFilter}
           onChange={(e) => setSeverityFilter(e.target.value)}
           className="rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2 text-xs sm:text-sm"
         >
-          <option value="">All Severities</option>
-          <option value="High">High</option>
-          <option value="Medium">Medium</option>
-          <option value="Low">Low</option>
+          <option value="">{t.common.allSeverities}</option>
+          <option value="High">{t.common.riskLevels.High}</option>
+          <option value="Medium">{t.common.riskLevels.Medium}</option>
+          <option value="Low">{t.common.riskLevels.Low}</option>
         </select>
 
         <select
+          aria-label={t.common.allStatuses}
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2 text-xs sm:text-sm"
         >
-          <option value="">All Statuses</option>
-          <option value="Reported">Reported</option>
-          <option value="Verified by Official">Verified by Official</option>
-          <option value="Action Scheduled">Action Scheduled</option>
-          <option value="Resolved">Resolved</option>
-          <option value="Rejected">Rejected</option>
+          <option value="">{t.common.allStatuses}</option>
+          <option value="Reported">{t.common.statuses.Reported}</option>
+          <option value="Verified by Official">{t.common.statuses['Verified by Official']}</option>
+          <option value="Action Scheduled">{t.common.statuses['Action Scheduled']}</option>
+          <option value="Resolved">{t.common.statuses.Resolved}</option>
+          <option value="Rejected">{t.common.statuses.Rejected}</option>
         </select>
       </div>
 
       {/* Responsive Table / Card List */}
       <div className="rounded-2xl border border-[#DCEEE8] bg-white shadow-card overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-sm text-[#64748B]">Loading reports queue...</div>
+          <div className="p-8 text-center text-sm text-[#64748B]">
+            {t.authority.reports.loadingQueue}
+          </div>
         ) : reports.length === 0 ? (
           <div className="p-8 text-center text-sm text-[#64748B]">
-            No reports match your current filters.
+            {t.authority.reports.emptyQueue}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-[#E2EFEA] text-left text-xs sm:text-sm">
               <thead className="bg-[#F8FCFA] text-[#64748B] font-semibold">
                 <tr>
-                  <th className="px-4 py-3">Report ID</th>
-                  <th className="px-4 py-3">Issue &amp; Location</th>
-                  <th className="px-4 py-3">Ward</th>
-                  <th className="px-4 py-3">Severity</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Inspect</th>
+                  <th className="px-4 py-3">{t.authority.reports.colReportId}</th>
+                  <th className="px-4 py-3">{t.authority.reports.colIssueLocation}</th>
+                  <th className="px-4 py-3">{t.authority.reports.colWard}</th>
+                  <th className="px-4 py-3">{t.authority.reports.colSeverity}</th>
+                  <th className="px-4 py-3">{t.authority.reports.colStatus}</th>
+                  <th className="px-4 py-3 text-right">{t.authority.reports.colInspect}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF6F2]">
@@ -294,7 +322,7 @@ export const AuthorityReportsPage: React.FC = () => {
                     <td className="px-4 py-3 min-w-[200px] max-w-[300px]">
                       <div className="font-semibold text-[#183B36] truncate">{rep.title}</div>
                       <div className="text-xs text-[#64748B] truncate">
-                        {rep.category} &bull; {rep.location_text}
+                        {translateCategory(rep.category, t)} &bull; {rep.location_text}
                       </div>
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-xs text-[#183B36]">
@@ -316,7 +344,7 @@ export const AuthorityReportsPage: React.FC = () => {
                         className="inline-flex items-center gap-1 rounded-xl bg-[#EAF7F3] px-3 py-1.5 text-xs font-semibold text-[#0F766E] hover:bg-[#0F766E] hover:text-white transition-colors"
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        Review
+                        {t.authority.reports.reviewBtn}
                       </button>
                     </td>
                   </tr>
@@ -345,7 +373,7 @@ export const AuthorityReportsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelected(null)}
-                aria-label="Close report details"
+                aria-label={t.authority.reports.closeModalAria}
                 className="rounded-xl p-2 text-[#64748B] hover:bg-[#EAF7F3]"
               >
                 <X className="h-5 w-5" />
@@ -354,19 +382,23 @@ export const AuthorityReportsPage: React.FC = () => {
 
             <div className="grid sm:grid-cols-2 gap-3 rounded-2xl bg-[#F8FCFA] border border-[#E2EFEA] p-4 text-xs">
               <div>
-                <span className="text-[#64748B]">Category:</span>{' '}
-                <strong className="text-[#183B36]">{selected.category}</strong>
+                <span className="text-[#64748B]">{t.authority.reports.categoryLabel}</span>{' '}
+                <strong className="text-[#183B36]">
+                  {translateCategory(selected.category, t)}
+                </strong>
               </div>
               <div>
-                <span className="text-[#64748B]">Ward:</span>{' '}
+                <span className="text-[#64748B]">{t.authority.reports.wardLabel}</span>{' '}
                 <strong className="text-[#183B36]">{selected.ward_name}</strong>
               </div>
               <div>
-                <span className="text-[#64748B]">Reporter:</span>{' '}
-                <strong className="text-[#183B36]">{selected.citizen_name || 'Resident'}</strong>
+                <span className="text-[#64748B]">{t.authority.reports.reporterLabel}</span>{' '}
+                <strong className="text-[#183B36]">
+                  {selected.citizen_name || t.common.resident}
+                </strong>
               </div>
               <div>
-                <span className="text-[#64748B]">Coordinates:</span>{' '}
+                <span className="text-[#64748B]">{t.authority.reports.coordinatesLabel}</span>{' '}
                 <strong className="font-mono text-[#0F766E]">
                   {selected.latitude.toFixed(5)}, {selected.longitude.toFixed(5)}
                 </strong>
@@ -384,7 +416,9 @@ export const AuthorityReportsPage: React.FC = () => {
 
             {selected.images.length > 0 && (
               <div className="space-y-1.5">
-                <div className="text-xs font-bold text-[#183B36]">Uploaded Photograph</div>
+                <div className="text-xs font-bold text-[#183B36]">
+                  {t.authority.reports.uploadedPhoto}
+                </div>
                 <div className="flex flex-wrap gap-3">
                   {selected.images.map((img) => (
                     <a key={img.id} href={img.public_url} target="_blank" rel="noreferrer">
@@ -402,28 +436,46 @@ export const AuthorityReportsPage: React.FC = () => {
             {/* Official Action Controls */}
             <div className="rounded-2xl border border-[#DCEEE8] bg-[#F8FCFA] p-4 space-y-3">
               <div className="text-xs font-bold uppercase tracking-wider text-[#0F766E]">
-                Update Official Action Status
+                {t.authority.reports.updateActionHeading}
               </div>
-              <input
-                type="text"
-                value={actionNotes}
-                onChange={(e) => setActionNotes(e.target.value)}
-                placeholder="Optional field verification or action note..."
-                className="w-full rounded-xl border border-[#CFE4DD] bg-white px-3.5 py-2 text-xs sm:text-sm focus:border-[#0F766E] focus:outline-none"
-              />
+              <div className="flex items-start gap-2">
+                <input
+                  type="text"
+                  value={actionNotes}
+                  onChange={(e) => setActionNotes(e.target.value)}
+                  placeholder={t.authority.reports.actionNotesPlaceholder}
+                  aria-label={t.authority.reports.actionNotesAria}
+                  className="flex-1 min-w-0 rounded-xl border border-[#CFE4DD] bg-white px-3.5 py-2 text-xs sm:text-sm focus:border-[#0F766E] focus:outline-none"
+                />
+                <VoiceInputButton
+                  value={actionNotes}
+                  onChangeValue={setActionNotes}
+                  fieldLabel={t.authority.reports.actionNotesVoiceLabel}
+                  size="sm"
+                />
+              </div>
 
               {rejectingMode && (
                 <div className="space-y-2 rounded-xl border border-[#F5C6C6] bg-[#FDF0F0] p-3">
                   <label className="block text-xs font-bold text-[#B93838]">
-                    Rejection Reason (Required)
+                    {t.authority.reports.rejectionRequiredLabel}
                   </label>
-                  <input
-                    type="text"
-                    value={rejectionReason}
-                    onChange={(e) => setRejectionReason(e.target.value)}
-                    placeholder="e.g., Duplicate report or insufficient location detail"
-                    className="w-full rounded-lg border border-[#F5C6C6] bg-white px-3 py-2 text-xs"
-                  />
+                  <div className="flex items-start gap-2">
+                    <input
+                      type="text"
+                      value={rejectionReason}
+                      onChange={(e) => setRejectionReason(e.target.value)}
+                      placeholder={t.authority.reports.rejectionPlaceholder}
+                      aria-label={t.authority.reports.rejectionAria}
+                      className="flex-1 min-w-0 rounded-lg border border-[#F5C6C6] bg-white px-3 py-2 text-xs"
+                    />
+                    <VoiceInputButton
+                      value={rejectionReason}
+                      onChangeValue={setRejectionReason}
+                      fieldLabel={t.authority.reports.rejectionVoiceLabel}
+                      size="sm"
+                    />
+                  </div>
                 </div>
               )}
 
@@ -434,7 +486,7 @@ export const AuthorityReportsPage: React.FC = () => {
                   onClick={() => changeStatus('Verified by Official')}
                   className="rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
                 >
-                  Verify Report
+                  {t.authority.reports.verifyBtn}
                 </button>
                 <button
                   type="button"
@@ -442,7 +494,7 @@ export const AuthorityReportsPage: React.FC = () => {
                   onClick={() => changeStatus('Action Scheduled')}
                   className="rounded-xl bg-[#E9A23B] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#D48D25] disabled:opacity-50"
                 >
-                  Schedule Action
+                  {t.authority.reports.scheduleBtn}
                 </button>
                 <button
                   type="button"
@@ -450,7 +502,7 @@ export const AuthorityReportsPage: React.FC = () => {
                   onClick={() => changeStatus('Resolved')}
                   className="rounded-xl bg-[#36A477] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#2B8A63] disabled:opacity-50"
                 >
-                  Mark Resolved
+                  {t.authority.reports.resolveBtn}
                 </button>
                 <button
                   type="button"
@@ -458,29 +510,39 @@ export const AuthorityReportsPage: React.FC = () => {
                   onClick={() => changeStatus('Rejected')}
                   className="rounded-xl border border-[#F5C6C6] bg-[#FDF0F0] px-3.5 py-2 text-xs font-semibold text-[#B93838] hover:bg-[#FBE2E2] disabled:opacity-50"
                 >
-                  Reject
+                  {t.authority.reports.rejectBtn}
                 </button>
               </div>
             </div>
 
             {/* Official Remarks */}
             <form onSubmit={submitRemark} className="space-y-2">
-              <label className="block text-xs font-bold text-[#183B36]">Add Official Remark</label>
-              <div className="flex gap-2">
+              <label className="block text-xs font-bold text-[#183B36]">
+                {t.authority.reports.addRemarkLabel}
+              </label>
+              <div className="flex items-start gap-2">
                 <input
                   type="text"
                   value={newRemark}
                   onChange={(e) => setNewRemark(e.target.value)}
-                  placeholder="Enter public-facing update for citizen..."
-                  className="flex-1 rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2 text-xs sm:text-sm"
+                  placeholder={t.authority.reports.remarkPlaceholder}
+                  aria-label={t.authority.reports.remarkAria}
+                  className="flex-1 min-w-0 rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2 text-xs sm:text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
+                />
+                <VoiceInputButton
+                  value={newRemark}
+                  onChangeValue={setNewRemark}
+                  fieldLabel={t.authority.reports.remarkVoiceLabel}
+                  showLangToggle
+                  size="sm"
                 />
                 <button
                   type="submit"
                   disabled={updating || !newRemark.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 shrink-0"
                 >
                   <MessageSquarePlus className="h-4 w-4" />
-                  Post
+                  {t.authority.reports.postBtn}
                 </button>
               </div>
               {selected.remarks.length > 0 && (

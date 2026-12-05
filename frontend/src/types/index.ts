@@ -10,18 +10,88 @@ export type ReportStatus =
   | 'Rejected';
 export type AlertSeverity = 'Low' | 'Medium' | 'High' | 'Positive';
 
-export interface Ward {
+export type LocalBodyType =
+  | 'Municipal Corporation'
+  | 'Municipality'
+  | 'Nagar Panchayat'
+  | 'Rural Block';
+
+export interface StateItem {
+  id: string;
+  country_code: string;
+  country_name: string;
+  name: string;
+  code: string;
+  is_active: boolean;
+}
+
+export interface DistrictItem {
+  id: string;
+  state_id: string;
+  state_name?: string | null;
+  name: string;
+  code: string;
+  is_active: boolean;
+}
+
+export interface MunicipalitySummary {
   id: string;
   name: string;
   code: string;
+  local_body_type: LocalBodyType;
+  district_id: string;
+  district_name?: string | null;
+  state_id?: string | null;
+  state_name?: string | null;
+  country_code: string;
+  country_name: string;
+  center_lat?: number | null;
+  center_lng?: number | null;
+  is_verified: boolean;
+  is_demo_data: boolean;
+  data_source?: string | null;
+  is_active: boolean;
+}
+
+export interface Municipality extends MunicipalitySummary {
+  boundary_geojson?: Record<string, unknown> | null;
+  ward_count: number;
+  active_ward_count: number;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export interface PaginatedMunicipalities {
+  items: Municipality[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface Ward {
+  id: string;
+  municipality_id?: string | null;
+  municipality_name?: string | null;
+  municipality_code?: string | null;
+  municipality_verified?: boolean | null;
+  municipality_demo?: boolean | null;
+  name: string;
+  code: string;
+  ward_number?: number | null;
   district: string;
   state: string;
   population: number;
-  center_lat: number;
-  center_lng: number;
+  center_lat?: number | null;
+  center_lng?: number | null;
+  boundary_geojson?: Record<string, unknown> | null;
+  is_verified: boolean;
+  is_demo_data: boolean;
+  data_source?: string | null;
+  is_active: boolean;
   current_risk_level: RiskLevel;
   current_risk_score: number;
   last_risk_updated_at: string;
+  updated_at?: string | null;
 }
 
 export interface User {
@@ -30,8 +100,12 @@ export interface User {
   full_name: string;
   phone?: string | null;
   role: UserRole;
+  municipality_id?: string | null;
+  municipality_name?: string | null;
+  municipality_code?: string | null;
   ward_id?: string | null;
   ward_name?: string | null;
+  assigned_ward_ids?: string[];
   designation?: string | null;
   is_active: boolean;
   created_at: string;
@@ -45,6 +119,7 @@ export interface AuthResponse {
 
 export interface CitizenProfile {
   user: User;
+  municipality?: MunicipalitySummary | null;
   ward?: Ward | null;
   address_landmark?: string | null;
   household_size?: number | null;
@@ -79,6 +154,8 @@ export interface OfficialRemark {
 export interface ReportItem {
   id: string;
   report_code: string;
+  municipality_id?: string | null;
+  municipality_name?: string | null;
   ward_id: string;
   ward_name: string;
   category: ReportCategory;
@@ -104,6 +181,8 @@ export interface ReportItem {
 export interface PublicFeedItem {
   id: string;
   report_code: string;
+  municipality_id?: string | null;
+  municipality_name?: string | null;
   ward_id: string;
   ward_name: string;
   category: ReportCategory;
@@ -133,6 +212,8 @@ export interface PaginatedReports {
 
 export interface HealthAlert {
   id: string;
+  municipality_id?: string | null;
+  municipality_name?: string | null;
   ward_id?: string | null;
   ward_name: string;
   severity: AlertSeverity;
@@ -147,6 +228,7 @@ export interface HealthAlert {
 
 export interface CitizenHomeData {
   citizen_name: string;
+  municipality?: MunicipalitySummary | null;
   ward?: Ward | null;
   risk_banner: {
     risk_level: RiskLevel;

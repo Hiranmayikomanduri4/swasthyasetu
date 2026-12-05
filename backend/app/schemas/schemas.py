@@ -6,24 +6,161 @@ from typing import Any, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 # ---------------------------------------------------------------------------
-# Wards
+# Administrative Location Hierarchy (State -> District -> Municipality -> Ward)
 # ---------------------------------------------------------------------------
+
+LocalBodyType = Literal[
+    "Municipal Corporation",
+    "Municipality",
+    "Nagar Panchayat",
+    "Rural Block",
+]
+
+
+class StateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    country_code: str = "IN"
+    country_name: str = "India"
+    name: str
+    code: str
+    is_active: bool = True
+
+
+class DistrictOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    state_id: str
+    state_name: Optional[str] = None
+    name: str
+    code: str
+    is_active: bool = True
+
+
+class MunicipalitySummaryOut(BaseModel):
+    id: str
+    name: str
+    code: str
+    local_body_type: str
+    district_id: str
+    district_name: Optional[str] = None
+    state_id: Optional[str] = None
+    state_name: Optional[str] = None
+    country_code: str = "IN"
+    country_name: str = "India"
+    center_lat: Optional[float] = None
+    center_lng: Optional[float] = None
+    is_verified: bool = False
+    is_demo_data: bool = False
+    data_source: Optional[str] = None
+    is_active: bool = True
+
+
+class MunicipalityOut(MunicipalitySummaryOut):
+    boundary_geojson: Optional[dict[str, Any]] = None
+    ward_count: int = 0
+    active_ward_count: int = 0
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+
+class PaginatedMunicipalitiesOut(BaseModel):
+    items: List[MunicipalityOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class MunicipalityCreateRequest(BaseModel):
+    state_id: Optional[str] = None
+    state_name: Optional[str] = Field(None, min_length=2, max_length=120)
+    state_code: Optional[str] = Field(None, min_length=2, max_length=16)
+    district_id: Optional[str] = None
+    district_name: Optional[str] = Field(None, min_length=2, max_length=120)
+    district_code: Optional[str] = Field(None, min_length=2, max_length=32)
+    name: str = Field(..., min_length=2, max_length=160)
+    code: str = Field(..., min_length=2, max_length=48)
+    local_body_type: LocalBodyType = "Municipality"
+    center_lat: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    center_lng: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    boundary_geojson: Optional[dict[str, Any]] = None
+    is_verified: bool = False
+    is_demo_data: bool = False
+    data_source: Optional[str] = Field(None, max_length=120)
+    is_active: bool = True
+
+
+class MunicipalityUpdateRequest(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=160)
+    code: Optional[str] = Field(None, min_length=2, max_length=48)
+    district_id: Optional[str] = None
+    local_body_type: Optional[LocalBodyType] = None
+    center_lat: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    center_lng: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    boundary_geojson: Optional[dict[str, Any]] = None
+    is_verified: Optional[bool] = None
+    is_demo_data: Optional[bool] = None
+    data_source: Optional[str] = Field(None, max_length=120)
+    is_active: Optional[bool] = None
 
 
 class WardOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    municipality_id: Optional[str] = None
+    municipality_name: Optional[str] = None
+    municipality_code: Optional[str] = None
+    municipality_verified: Optional[bool] = None
+    municipality_demo: Optional[bool] = None
     name: str
     code: str
+    ward_number: Optional[int] = None
     district: str
     state: str
     population: int
-    center_lat: float
-    center_lng: float
+    center_lat: Optional[float] = None
+    center_lng: Optional[float] = None
+    boundary_geojson: Optional[dict[str, Any]] = None
+    is_verified: bool = False
+    is_demo_data: bool = False
+    data_source: Optional[str] = None
+    is_active: bool = True
     current_risk_level: str
     current_risk_score: float
     last_risk_updated_at: datetime
+    updated_at: Optional[datetime] = None
+
+
+class WardCreateRequest(BaseModel):
+    municipality_id: str
+    name: str = Field(..., min_length=2, max_length=120)
+    code: str = Field(..., min_length=1, max_length=32)
+    ward_number: Optional[int] = Field(None, ge=1, le=5000)
+    population: int = Field(5000, ge=0, le=5_000_000)
+    center_lat: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    center_lng: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    boundary_geojson: Optional[dict[str, Any]] = None
+    is_verified: bool = False
+    is_demo_data: bool = False
+    data_source: Optional[str] = Field(None, max_length=120)
+    is_active: bool = True
+
+
+class WardUpdateRequest(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=120)
+    code: Optional[str] = Field(None, min_length=1, max_length=32)
+    ward_number: Optional[int] = Field(None, ge=1, le=5000)
+    population: Optional[int] = Field(None, ge=0, le=5_000_000)
+    center_lat: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    center_lng: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    boundary_geojson: Optional[dict[str, Any]] = None
+    is_verified: Optional[bool] = None
+    is_demo_data: Optional[bool] = None
+    data_source: Optional[str] = Field(None, max_length=120)
+    is_active: Optional[bool] = None
 
 
 # ---------------------------------------------------------------------------
@@ -36,6 +173,7 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=6, max_length=128)
     phone: Optional[str] = Field(None, max_length=30)
+    municipality_id: Optional[str] = None
     ward_id: str
     address_landmark: Optional[str] = Field(None, max_length=255)
     household_size: Optional[int] = Field(4, ge=1, le=30)
@@ -59,8 +197,12 @@ class UserOut(BaseModel):
     full_name: str
     phone: Optional[str] = None
     role: str
+    municipality_id: Optional[str] = None
+    municipality_name: Optional[str] = None
+    municipality_code: Optional[str] = None
     ward_id: Optional[str] = None
     ward_name: Optional[str] = None
+    assigned_ward_ids: List[str] = []
     designation: Optional[str] = None
     is_active: bool
     created_at: datetime
@@ -74,6 +216,7 @@ class AuthResponse(BaseModel):
 
 class CitizenProfileOut(BaseModel):
     user: UserOut
+    municipality: Optional[MunicipalitySummaryOut] = None
     ward: Optional[WardOut] = None
     address_landmark: Optional[str] = None
     household_size: Optional[int] = 4
@@ -84,11 +227,17 @@ class CitizenProfileOut(BaseModel):
 class CitizenProfileUpdate(BaseModel):
     full_name: Optional[str] = Field(None, min_length=2, max_length=150)
     phone: Optional[str] = Field(None, max_length=30)
+    municipality_id: Optional[str] = None
     ward_id: Optional[str] = None
     address_landmark: Optional[str] = Field(None, max_length=255)
     household_size: Optional[int] = Field(None, ge=1, le=30)
     preferred_language: Optional[str] = Field(None, max_length=30)
     notification_opt_in: Optional[bool] = None
+
+
+class AuthorityScopeUpdateRequest(BaseModel):
+    municipality_id: str
+    ward_ids: List[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -137,6 +286,8 @@ class OfficialRemarkOut(BaseModel):
 class ReportOut(BaseModel):
     id: str
     report_code: str
+    municipality_id: Optional[str] = None
+    municipality_name: Optional[str] = None
     ward_id: str
     ward_name: str
     category: str
@@ -164,6 +315,8 @@ class PublicFeedItemOut(BaseModel):
 
     id: str
     report_code: str
+    municipality_id: Optional[str] = None
+    municipality_name: Optional[str] = None
     ward_id: str
     ward_name: str
     category: str
@@ -208,6 +361,8 @@ AlertSeverity = Literal["Low", "Medium", "High", "Positive"]
 
 class HealthAlertOut(BaseModel):
     id: str
+    municipality_id: Optional[str] = None
+    municipality_name: Optional[str] = None
     ward_id: Optional[str] = None
     ward_name: str
     severity: str
@@ -221,6 +376,7 @@ class HealthAlertOut(BaseModel):
 
 
 class HealthAlertCreateRequest(BaseModel):
+    municipality_id: Optional[str] = None
     ward_id: Optional[str] = None
     severity: AlertSeverity
     title: str = Field(..., min_length=4, max_length=200)
@@ -235,6 +391,7 @@ class HealthAlertCreateRequest(BaseModel):
 
 class CitizenHomeOut(BaseModel):
     citizen_name: str
+    municipality: Optional[MunicipalitySummaryOut] = None
     ward: Optional[WardOut] = None
     risk_banner: dict[str, Any]
     report_summary: dict[str, int]

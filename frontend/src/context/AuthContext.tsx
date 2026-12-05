@@ -12,6 +12,7 @@ interface AuthContextValue {
     email: string;
     password: string;
     phone?: string;
+    municipality_id?: string;
     ward_id: string;
     address_landmark?: string;
     household_size?: number;
@@ -67,6 +68,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     email: string;
     password: string;
     phone?: string;
+    municipality_id?: string;
     ward_id: string;
     address_landmark?: string;
     household_size?: number;

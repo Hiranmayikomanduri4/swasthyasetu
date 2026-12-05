@@ -2,16 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from app.core.scoping import assert_ward_in_scope
 from app.core.security import require_roles
 from app.database.session import get_db
 from app.models.entities import (
     AuthorityActivityLog,
     OutbreakPrediction,
     User,
-    Ward,
     WaterQualityRecord,
 )
 from app.schemas.schemas import (
@@ -36,14 +36,13 @@ def predict_outbreak_risk(
     current_user: User = Depends(require_roles("AUTHORITY", "ADMIN")),
     db: Session = Depends(get_db),
 ) -> OutbreakPredictResponse:
-    ward = db.query(Ward).filter(Ward.id == payload.ward_id).first()
-    if not ward:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ward not found.")
+    ward = assert_ward_in_scope(db, current_user, payload.ward_id)
 
     result = ml_service.predict_outbreak(payload.model_dump())
 
     if payload.save_prediction:
         pred = OutbreakPrediction(
+            municipality_id=ward.municipality_id,
             ward_id=ward.id,
             risk_level=result["risk_level"],
             risk_score=result["risk_score"],
@@ -62,6 +61,7 @@ def predict_outbreak_risk(
 
         db.add(
             AuthorityActivityLog(
+                municipality_id=ward.municipality_id,
                 actor_id=current_user.id,
                 action_type="RAN_OUTBREAK_PREDICTION",
                 entity_type="ward",
@@ -96,9 +96,7 @@ def predict_water_quality(
     current_user: User = Depends(require_roles("AUTHORITY", "ADMIN")),
     db: Session = Depends(get_db),
 ) -> WaterQualityPredictResponse:
-    ward = db.query(Ward).filter(Ward.id == payload.ward_id).first()
-    if not ward:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ward not found.")
+    ward = assert_ward_in_scope(db, current_user, payload.ward_id)
 
     result = ml_service.predict_water_quality(payload.model_dump())
     now = datetime.now(timezone.utc)
@@ -106,6 +104,7 @@ def predict_water_quality(
 
     if payload.save_record:
         record = WaterQualityRecord(
+            municipality_id=ward.municipality_id,
             ward_id=ward.id,
             recorded_by=current_user.id,
             sample_location=payload.sample_location.strip(),
@@ -129,6 +128,7 @@ def predict_water_quality(
 
         db.add(
             AuthorityActivityLog(
+                municipality_id=ward.municipality_id,
                 actor_id=current_user.id,
                 action_type="WATER_QUALITY_SCREENING",
                 entity_type="water_quality_record",

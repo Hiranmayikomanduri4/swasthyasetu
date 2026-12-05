@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
 from app.database.session import get_db
-from app.models.entities import Ward
+from app.models.entities import District, Municipality, Ward
 from app.schemas.schemas import WardOut
 from app.services.ml_service import ml_service
+from app.utils.serializers import serialize_ward
 
 router = APIRouter(tags=["System"])
 
@@ -38,6 +40,27 @@ def health_check(db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("/wards", response_model=list[WardOut])
-def list_public_wards(db: Session = Depends(get_db)) -> list[WardOut]:
-    wards = db.query(Ward).order_by(Ward.code.asc()).all()
-    return [WardOut.model_validate(w) for w in wards]
+def list_public_wards(
+    municipality_id: Optional[str] = Query(None),
+    include_inactive: bool = Query(False),
+    db: Session = Depends(get_db),
+) -> list[WardOut]:
+    query = db.query(Ward).options(
+        joinedload(Ward.municipality)
+        .joinedload(Municipality.district)
+        .joinedload(District.state)
+    )
+    if municipality_id:
+        muni_exists = db.query(Municipality.id).filter(Municipality.id == municipality_id).first()
+        if not muni_exists:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected municipality was not found.",
+            )
+        query = query.filter(Ward.municipality_id == municipality_id)
+
+    if not include_inactive:
+        query = query.filter(Ward.is_active.is_(True))
+
+    wards = query.order_by(Ward.ward_number.asc().nulls_last(), Ward.code.asc()).all()
+    return [serialize_ward(w) for w in wards]

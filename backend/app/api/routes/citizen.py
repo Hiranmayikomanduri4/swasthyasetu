@@ -8,12 +8,15 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.scoping import resolve_ward_scope
 from app.core.security import get_current_user, require_roles
 from app.database.session import get_db
 from app.models.entities import (
     AlertReadStatus,
     CitizenProfile,
+    District,
     HealthAlert,
+    Municipality,
     OutbreakPrediction,
     Report,
     ReportImage,
@@ -28,15 +31,16 @@ from app.schemas.schemas import (
     PaginatedReportsOut,
     PublicFeedItemOut,
     ReportOut,
-    WardOut,
 )
 from app.services.storage import save_report_image
 from app.utils.serializers import (
     serialize_alert,
+    serialize_municipality_summary,
     serialize_public_feed_items,
     serialize_report,
     serialize_reports,
     serialize_user,
+    serialize_ward,
 )
 
 router = APIRouter(prefix="/citizen", tags=["Citizen"])
@@ -67,11 +71,34 @@ def get_citizen_profile(
     current_user: User = Depends(require_roles("CITIZEN")),
     db: Session = Depends(get_db),
 ) -> CitizenProfileOut:
-    profile = db.query(CitizenProfile).filter(CitizenProfile.user_id == current_user.id).first()
-    ward = db.query(Ward).filter(Ward.id == current_user.ward_id).first() if current_user.ward_id else None
+    user = (
+        db.query(User)
+        .options(
+            joinedload(User.municipality).joinedload(Municipality.district).joinedload(District.state),
+            joinedload(User.ward),
+            joinedload(User.ward_assignments),
+        )
+        .filter(User.id == current_user.id)
+        .first()
+    ) or current_user
+    profile = db.query(CitizenProfile).filter(CitizenProfile.user_id == user.id).first()
+    ward = (
+        db.query(Ward)
+        .options(
+            joinedload(Ward.municipality)
+            .joinedload(Municipality.district)
+            .joinedload(District.state)
+        )
+        .filter(Ward.id == user.ward_id)
+        .first()
+        if user.ward_id
+        else None
+    )
+    muni = ward.municipality if (ward and ward.municipality) else user.municipality
     return CitizenProfileOut(
-        user=serialize_user(current_user),
-        ward=WardOut.model_validate(ward) if ward else None,
+        user=serialize_user(user),
+        municipality=serialize_municipality_summary(muni) if muni else None,
+        ward=serialize_ward(ward) if ward else None,
         address_landmark=profile.address_landmark if profile else None,
         household_size=profile.household_size if profile else 4,
         preferred_language=profile.preferred_language if profile else "en",
@@ -89,19 +116,47 @@ def update_citizen_profile(
         current_user.full_name = payload.full_name.strip()
     if payload.phone is not None:
         current_user.phone = payload.phone.strip() or None
+
     if payload.ward_id is not None:
-        ward = db.query(Ward).filter(Ward.id == payload.ward_id).first()
-        if not ward:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid ward selected.")
+        ward = (
+            db.query(Ward)
+            .options(joinedload(Ward.municipality))
+            .filter(Ward.id == payload.ward_id)
+            .first()
+        )
+        if not ward or not ward.is_active:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or inactive ward selected.")
+        if not ward.municipality_id or not ward.municipality or not ward.municipality.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected ward does not belong to an active municipality.",
+            )
+        if payload.municipality_id is not None and ward.municipality_id != payload.municipality_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected ward does not belong to the chosen municipality.",
+            )
         current_user.ward_id = ward.id
+        current_user.municipality_id = ward.municipality_id
+    elif payload.municipality_id is not None:
+        if payload.municipality_id != current_user.municipality_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please also select a ward belonging to the selected municipality.",
+            )
 
     profile = db.query(CitizenProfile).filter(CitizenProfile.user_id == current_user.id).first()
     if not profile:
-        profile = CitizenProfile(user_id=current_user.id, ward_id=current_user.ward_id)
+        profile = CitizenProfile(
+            user_id=current_user.id,
+            municipality_id=current_user.municipality_id,
+            ward_id=current_user.ward_id,
+        )
         db.add(profile)
 
     if payload.ward_id is not None:
-        profile.ward_id = payload.ward_id
+        profile.ward_id = current_user.ward_id
+        profile.municipality_id = current_user.municipality_id
     if payload.address_landmark is not None:
         profile.address_landmark = payload.address_landmark.strip() or None
     if payload.household_size is not None:
@@ -121,9 +176,42 @@ def get_citizen_home(
     current_user: User = Depends(require_roles("CITIZEN")),
     db: Session = Depends(get_db),
 ) -> CitizenHomeOut:
-    ward = db.query(Ward).filter(Ward.id == current_user.ward_id).first() if current_user.ward_id else None
-    if not ward:
-        ward = db.query(Ward).order_by(Ward.code.asc()).first()
+    ward = (
+        db.query(Ward)
+        .options(
+            joinedload(Ward.municipality)
+            .joinedload(Municipality.district)
+            .joinedload(District.state)
+        )
+        .filter(Ward.id == current_user.ward_id)
+        .first()
+        if current_user.ward_id
+        else None
+    )
+    if not ward and current_user.municipality_id:
+        ward = (
+            db.query(Ward)
+            .options(
+                joinedload(Ward.municipality)
+                .joinedload(Municipality.district)
+                .joinedload(District.state)
+            )
+            .filter(Ward.municipality_id == current_user.municipality_id, Ward.is_active.is_(True))
+            .order_by(Ward.ward_number.asc().nulls_last(), Ward.code.asc())
+            .first()
+        )
+
+    muni = None
+    muni_id = ward.municipality_id if ward else current_user.municipality_id
+    if ward and ward.municipality:
+        muni = ward.municipality
+    elif muni_id:
+        muni = (
+            db.query(Municipality)
+            .options(joinedload(Municipality.district).joinedload(District.state))
+            .filter(Municipality.id == muni_id)
+            .first()
+        )
 
     latest_pred = None
     if ward:
@@ -149,10 +237,23 @@ def get_citizen_home(
     resolved_reports = sum(1 for r in my_reports if r.status == "Resolved")
     pending_reports = sum(1 for r in my_reports if r.status not in ("Resolved", "Rejected"))
 
-    alerts_query = db.query(HealthAlert).options(joinedload(HealthAlert.ward)).filter(HealthAlert.is_active.is_(True))
-    if ward:
-        alerts_query = alerts_query.filter(or_(HealthAlert.ward_id == ward.id, HealthAlert.ward_id.is_(None)))
-    alerts = alerts_query.order_by(HealthAlert.published_at.desc()).all()
+    alerts = []
+    if muni_id:
+        alerts_query = (
+            db.query(HealthAlert)
+            .options(joinedload(HealthAlert.ward), joinedload(HealthAlert.municipality))
+            .filter(
+                HealthAlert.is_active.is_(True),
+                HealthAlert.municipality_id == muni_id,
+            )
+        )
+        if ward:
+            alerts_query = alerts_query.filter(
+                or_(HealthAlert.ward_id == ward.id, HealthAlert.ward_id.is_(None))
+            )
+        else:
+            alerts_query = alerts_query.filter(HealthAlert.ward_id.is_(None))
+        alerts = alerts_query.order_by(HealthAlert.published_at.desc()).all()
 
     read_ids = {
         row.alert_id
@@ -178,7 +279,8 @@ def get_citizen_home(
 
     return CitizenHomeOut(
         citizen_name=current_user.full_name,
-        ward=WardOut.model_validate(ward) if ward else None,
+        municipality=serialize_municipality_summary(muni) if muni else None,
+        ward=serialize_ward(ward) if ward else None,
         risk_banner={
             "risk_level": risk_level,
             "risk_score": risk_score,
@@ -214,6 +316,7 @@ def list_my_reports(
     base_query = (
         db.query(Report)
         .options(
+            joinedload(Report.municipality),
             joinedload(Report.ward),
             joinedload(Report.images),
             joinedload(Report.status_history),
@@ -255,6 +358,7 @@ def list_my_reports(
 async def submit_report(
     request: Request,
     ward_id: str = Form(...),
+    municipality_id: Optional[str] = Form(None),
     category: str = Form(...),
     location_text: str = Form(...),
     latitude: float = Form(...),
@@ -272,9 +376,24 @@ async def submit_report(
             detail=f"Category must be one of: {', '.join(sorted(ALLOWED_CATEGORIES))}.",
         )
 
-    ward = db.query(Ward).filter(Ward.id == ward_id).first()
-    if not ward:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected ward was not found.")
+    ward = (
+        db.query(Ward)
+        .options(joinedload(Ward.municipality))
+        .filter(Ward.id == ward_id)
+        .first()
+    )
+    if not ward or not ward.is_active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected ward was not found or is inactive.")
+    if not ward.municipality_id or not ward.municipality or not ward.municipality.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selected ward is not linked to an active municipality.",
+        )
+    if municipality_id and ward.municipality_id != municipality_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selected ward does not belong to the chosen municipality.",
+        )
 
     chosen_severity = severity if severity in ALLOWED_SEVERITIES else _default_severity_for_category(category)
     clean_location = location_text.strip()
@@ -287,6 +406,7 @@ async def submit_report(
     report = Report(
         report_code=report_code,
         citizen_id=current_user.id,
+        municipality_id=ward.municipality_id,
         ward_id=ward.id,
         category=category,
         title=clean_title[:180],
@@ -330,6 +450,7 @@ async def submit_report(
     created = (
         db.query(Report)
         .options(
+            joinedload(Report.municipality),
             joinedload(Report.ward),
             joinedload(Report.images),
             joinedload(Report.status_history),
@@ -350,6 +471,7 @@ def get_my_report_detail(
     report = (
         db.query(Report)
         .options(
+            joinedload(Report.municipality),
             joinedload(Report.ward),
             joinedload(Report.images),
             joinedload(Report.status_history),
@@ -367,6 +489,7 @@ def get_my_report_detail(
 
 @router.get("/feed", response_model=list[PublicFeedItemOut])
 def get_community_feed(
+    municipality_id: Optional[str] = Query(None),
     ward_id: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
@@ -376,11 +499,36 @@ def get_community_feed(
 ) -> list[PublicFeedItemOut]:
     query = (
         db.query(Report)
-        .options(joinedload(Report.ward), joinedload(Report.images))
+        .options(
+            joinedload(Report.municipality),
+            joinedload(Report.ward),
+            joinedload(Report.images),
+        )
         .filter(Report.status != "Rejected")
     )
-    if ward_id:
-        query = query.filter(Report.ward_id == ward_id)
+
+    if current_user.role == "AUTHORITY":
+        eff_muni_id, allowed_ward_ids = resolve_ward_scope(db, current_user, municipality_id, ward_id)
+        if eff_muni_id:
+            query = query.filter(Report.municipality_id == eff_muni_id)
+        if allowed_ward_ids is not None:
+            query = query.filter(Report.ward_id.in_(allowed_ward_ids))
+    else:
+        if ward_id:
+            ward = db.query(Ward).filter(Ward.id == ward_id).first()
+            if not ward:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected ward was not found.")
+            if municipality_id and ward.municipality_id != municipality_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected ward does not belong to the chosen municipality.",
+                )
+            query = query.filter(Report.ward_id == ward.id)
+        elif municipality_id:
+            query = query.filter(Report.municipality_id == municipality_id)
+        elif current_user.role == "CITIZEN" and current_user.municipality_id:
+            query = query.filter(Report.municipality_id == current_user.municipality_id)
+
     if category:
         query = query.filter(Report.category == category)
     if status_filter:
@@ -396,12 +544,31 @@ def list_citizen_alerts(
     current_user: User = Depends(require_roles("CITIZEN")),
     db: Session = Depends(get_db),
 ) -> dict:
-    effective_ward = ward_id or current_user.ward_id
-    query = db.query(HealthAlert).options(joinedload(HealthAlert.ward)).filter(HealthAlert.is_active.is_(True))
-    if effective_ward:
-        query = query.filter(or_(HealthAlert.ward_id == effective_ward, HealthAlert.ward_id.is_(None)))
+    effective_ward_id = ward_id or current_user.ward_id
+    muni_id = current_user.municipality_id
+    if effective_ward_id:
+        ward = db.query(Ward).filter(Ward.id == effective_ward_id).first()
+        if ward:
+            if current_user.municipality_id and ward.municipality_id != current_user.municipality_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cannot view ward alerts outside your municipality.",
+                )
+            muni_id = ward.municipality_id
 
-    alerts = query.order_by(HealthAlert.published_at.desc()).all()
+    alerts = []
+    if muni_id:
+        query = (
+            db.query(HealthAlert)
+            .options(joinedload(HealthAlert.ward), joinedload(HealthAlert.municipality))
+            .filter(HealthAlert.is_active.is_(True), HealthAlert.municipality_id == muni_id)
+        )
+        if effective_ward_id:
+            query = query.filter(or_(HealthAlert.ward_id == effective_ward_id, HealthAlert.ward_id.is_(None)))
+        else:
+            query = query.filter(HealthAlert.ward_id.is_(None))
+        alerts = query.order_by(HealthAlert.published_at.desc()).all()
+
     read_ids = {
         row.alert_id
         for row in db.query(AlertReadStatus).filter(AlertReadStatus.user_id == current_user.id).all()
@@ -426,6 +593,11 @@ def mark_alert_read(
     alert = db.query(HealthAlert).filter(HealthAlert.id == alert_id).first()
     if not alert:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Health alert not found.")
+    if current_user.municipality_id and alert.municipality_id != current_user.municipality_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot modify alerts belonging to another municipality.",
+        )
 
     existing = (
         db.query(AlertReadStatus)

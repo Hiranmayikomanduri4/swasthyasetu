@@ -1,5 +1,7 @@
 import React from 'react';
 import { Check, Clock, AlertCircle } from 'lucide-react';
+import { useVoiceLanguage } from '../context/VoiceLanguageContext';
+import { translateStatus } from '../i18n/translations';
 
 const STAGES = [
   'Reported',
@@ -12,14 +14,20 @@ export const ReportProgressTracker: React.FC<{ status: string; rejectionReason?:
   status,
   rejectionReason,
 }) => {
+  const { t } = useVoiceLanguage();
+
   if (status === 'Rejected') {
     return (
       <div className="rounded-xl border border-[#F5C6C6] bg-[#FDF0F0] p-3 text-xs text-[#B93838]">
         <div className="flex items-center gap-2 font-semibold">
           <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>Report Rejected by Official</span>
+          <span>{t.common.progress.rejectedByOfficial}</span>
         </div>
-        {rejectionReason && <p className="mt-1 text-[#8E2A2A]">Reason: {rejectionReason}</p>}
+        {rejectionReason && (
+          <p className="mt-1 text-[#8E2A2A]">
+            {t.common.progress.reasonLabel} {rejectionReason}
+          </p>
+        )}
       </div>
     );
   }
@@ -69,7 +77,7 @@ export const ReportProgressTracker: React.FC<{ status: string; rejectionReason?:
                   completed || active ? 'text-[#183B36]' : 'text-[#64748B]'
                 }`}
               >
-                {stage}
+                {translateStatus(stage, t)}
               </span>
             </div>
           );

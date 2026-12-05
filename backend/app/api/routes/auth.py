@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
 from app.core.security import create_access_token, get_current_user, hash_password, verify_password
 from app.database.session import get_db
-from app.models.entities import CitizenProfile, User, Ward
+from app.models.entities import CitizenProfile, District, Municipality, User, Ward
 from app.schemas.schemas import (
     AuthResponse,
     ForgotPasswordRequest,
@@ -31,11 +31,28 @@ async def register_citizen(payload: RegisterRequest, db: Session = Depends(get_d
             detail="An account with this email already exists.",
         )
 
-    ward = db.query(Ward).filter(Ward.id == payload.ward_id).first()
-    if not ward:
+    ward = (
+        db.query(Ward)
+        .options(joinedload(Ward.municipality).joinedload(Municipality.district).joinedload(District.state))
+        .filter(Ward.id == payload.ward_id)
+        .first()
+    )
+    if not ward or not ward.is_active:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Selected ward does not exist.",
+            detail="Selected ward does not exist or is inactive.",
+        )
+
+    if not ward.municipality_id or not ward.municipality or not ward.municipality.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selected ward is not linked to an active municipality.",
+        )
+
+    if payload.municipality_id and ward.municipality_id != payload.municipality_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selected ward does not belong to the chosen municipality.",
         )
 
     supabase_uid = await register_supabase_user(
@@ -58,6 +75,7 @@ async def register_citizen(payload: RegisterRequest, db: Session = Depends(get_d
         phone=payload.phone.strip() if payload.phone else None,
         password_hash=hash_password(payload.password),
         role="CITIZEN",
+        municipality_id=ward.municipality_id,
         ward_id=ward.id,
         is_active=True,
     )
@@ -67,6 +85,7 @@ async def register_citizen(payload: RegisterRequest, db: Session = Depends(get_d
 
         profile = CitizenProfile(
             user_id=user.id,
+            municipality_id=ward.municipality_id,
             ward_id=ward.id,
             address_landmark=payload.address_landmark.strip() if payload.address_landmark else None,
             household_size=payload.household_size or 4,
@@ -79,8 +98,13 @@ async def register_citizen(payload: RegisterRequest, db: Session = Depends(get_d
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email or Supabase identity already exists.",
         ) from exc
-    db.refresh(user)
 
+    user = (
+        db.query(User)
+        .options(joinedload(User.municipality), joinedload(User.ward), joinedload(User.ward_assignments))
+        .filter(User.id == user.id)
+        .first()
+    )
     token = create_access_token(subject=user.id, role=user.role, email=user.email)
     return AuthResponse(access_token=token, user=serialize_user(user))
 
@@ -88,7 +112,12 @@ async def register_citizen(payload: RegisterRequest, db: Session = Depends(get_d
 @router.post("/login", response_model=AuthResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> AuthResponse:
     email = payload.email.strip().lower()
-    user = db.query(User).filter(User.email == email).first()
+    user = (
+        db.query(User)
+        .options(joinedload(User.municipality), joinedload(User.ward), joinedload(User.ward_assignments))
+        .filter(User.email == email)
+        .first()
+    )
 
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
@@ -140,5 +169,14 @@ def forgot_password(payload: ForgotPasswordRequest) -> dict:
 
 
 @router.get("/me", response_model=UserOut)
-def get_me(current_user: User = Depends(get_current_user)) -> UserOut:
-    return serialize_user(current_user)
+def get_me(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserOut:
+    hydrated = (
+        db.query(User)
+        .options(joinedload(User.municipality), joinedload(User.ward), joinedload(User.ward_assignments))
+        .filter(User.id == current_user.id)
+        .first()
+    )
+    return serialize_user(hydrated or current_user)

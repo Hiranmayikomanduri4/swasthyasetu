@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Bell, Check, CheckCircle2, Info, RefreshCw, ShieldAlert } from 'lucide-react';
 import { RiskBadge } from '../../components/RiskBadge';
+import { useAuth } from '../../context/AuthContext';
+import { useVoiceLanguage } from '../../context/VoiceLanguageContext';
 import { api, extractErrorMessage } from '../../services/api';
 import { HealthAlert } from '../../types';
 
@@ -10,6 +12,8 @@ interface CitizenOutletContext {
 }
 
 export const CitizenAlertsPage: React.FC = () => {
+  const { user } = useAuth();
+  const { language, t } = useVoiceLanguage();
   const outletCtx = useOutletContext<CitizenOutletContext | undefined>();
   const [alerts, setAlerts] = useState<HealthAlert[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -31,7 +35,7 @@ export const CitizenAlertsPage: React.FC = () => {
       setPushSmsNotice(res.data.push_sms_status);
       outletCtx?.refreshUnreadAlerts?.();
     } catch (err) {
-      setError(extractErrorMessage(err, 'Unable to load health alerts.'));
+      setError(extractErrorMessage(err, t.citizen.alerts.loadError));
     } finally {
       setLoading(false);
     }
@@ -65,17 +69,20 @@ export const CitizenAlertsPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#183B36] flex items-center gap-2">
-            <Bell className="h-6 w-6 text-[#0F766E]" />
-            <span>Health Alerts &amp; Advisories</span>
+            <Bell className="h-6 w-6 text-[#0F766E] shrink-0" />
+            <span>{t.citizen.alerts.title}</span>
           </h1>
-          <p className="text-sm text-[#64748B]">
-            Ward-specific preventive health advisories and community sanitation updates.
-          </p>
+          <p className="text-sm text-[#64748B]">{t.citizen.alerts.subtitle}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {user?.municipality_name && (
+            <span className="rounded-full border border-[#BFE3D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#183B36]">
+              {user.municipality_name}
+            </span>
+          )}
           <span className="rounded-full bg-[#EAF7F3] px-3 py-1.5 text-xs font-bold text-[#0F766E]">
-            {unreadCount} Unread
+            {unreadCount} {t.citizen.alerts.unreadSuffix}
           </span>
           <button
             type="button"
@@ -86,7 +93,7 @@ export const CitizenAlertsPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCEEE8] bg-white px-3 py-2 text-xs font-semibold text-[#0F766E] hover:bg-[#EAF7F3]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
+            {t.common.refresh}
           </button>
         </div>
       </div>
@@ -94,10 +101,10 @@ export const CitizenAlertsPage: React.FC = () => {
       {/* Filter Tabs */}
       <div className="flex flex-wrap gap-2">
         {[
-          { id: 'all', label: 'All Advisories' },
-          { id: 'unread', label: `Unread (${unreadCount})` },
-          { id: 'High', label: 'High Risk' },
-          { id: 'Positive', label: 'Community Updates' },
+          { id: 'all', label: t.citizen.alerts.tabAll },
+          { id: 'unread', label: `${t.citizen.alerts.tabUnread} (${unreadCount})` },
+          { id: 'High', label: t.citizen.alerts.tabHigh },
+          { id: 'Positive', label: t.citizen.alerts.tabPositive },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -128,7 +135,7 @@ export const CitizenAlertsPage: React.FC = () => {
         </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-[#DCEEE8] bg-white p-8 text-center text-sm text-[#64748B]">
-          No alerts match this filter right now.
+          {t.citizen.alerts.empty}
         </div>
       ) : (
         <div className="space-y-3.5">
@@ -155,12 +162,12 @@ export const CitizenAlertsPage: React.FC = () => {
                     </span>
                     {alert.is_demo_data && (
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#64748B]">
-                        Demo
+                        {t.common.demo}
                       </span>
                     )}
                     {!alert.is_read && (
                       <span className="rounded-full bg-[#DC5555] px-2 py-0.5 text-[10px] font-bold text-white">
-                        NEW
+                        {t.citizen.alerts.newBadge}
                       </span>
                     )}
                   </div>
@@ -179,7 +186,7 @@ export const CitizenAlertsPage: React.FC = () => {
                 {alert.recommended_actions.length > 0 && (
                   <div className="rounded-xl bg-[#F8FCFA] border border-[#E2EFEA] p-3.5 space-y-1.5">
                     <div className="text-xs font-bold uppercase tracking-wider text-[#0F766E]">
-                      Recommended Actions
+                      {t.citizen.alerts.recommendedActions}
                     </div>
                     <ul className="space-y-1.5">
                       {alert.recommended_actions.map((act) => (
@@ -196,7 +203,7 @@ export const CitizenAlertsPage: React.FC = () => {
                   {alert.is_read ? (
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#36A477]">
                       <Check className="h-3.5 w-3.5" />
-                      Marked as Read
+                      {t.citizen.alerts.markedAsRead}
                     </span>
                   ) : (
                     <button
@@ -205,7 +212,7 @@ export const CitizenAlertsPage: React.FC = () => {
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#EAF7F3] px-3.5 py-2 text-xs font-semibold text-[#0F766E] hover:bg-[#0F766E] hover:text-white transition-colors"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      Mark as Read
+                      {t.citizen.alerts.markAsRead}
                     </button>
                   )}
                 </div>
@@ -218,7 +225,7 @@ export const CitizenAlertsPage: React.FC = () => {
       {pushSmsNotice && (
         <div className="flex items-start gap-2 rounded-2xl border border-[#DCEEE8] bg-[#EAF7F3]/70 p-3.5 text-xs text-[#0F766E]">
           <Info className="h-4 w-4 shrink-0 mt-0.5" />
-          <span>{pushSmsNotice}</span>
+          <span>{language === 'te' ? t.citizen.alerts.pushSmsNotice : pushSmsNotice}</span>
         </div>
       )}
     </div>

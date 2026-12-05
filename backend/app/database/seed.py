@@ -1,107 +1,589 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta, timezone
 
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.security import hash_password
 from app.models.entities import (
     AuthorityActivityLog,
     CitizenProfile,
+    District,
     HealthAlert,
+    Municipality,
     OfficialRemark,
     OutbreakObservation,
     OutbreakPrediction,
     Report,
     ReportStatusHistory,
+    State,
     User,
     Ward,
     WaterQualityRecord,
 )
 
+TELANGANA_STATE_ID = "a1000000-0000-4000-8000-000000000001"
+AP_STATE_ID = "a1000000-0000-4000-8000-000000000002"
+
+NANDIGRAM_DISTRICT_ID = "b1000000-0000-4000-8000-000000000001"
+GUNTUR_DISTRICT_ID = "b1000000-0000-4000-8000-000000000002"
+NTR_DISTRICT_ID = "b1000000-0000-4000-8000-000000000003"
+
+NANDIGRAM_DEMO_MUNICIPALITY_ID = "c1000000-0000-4000-8000-000000000001"
+GUNTUR_MUNICIPALITY_ID = "c1000000-0000-4000-8000-000000000002"
+VIJAYAWADA_MUNICIPALITY_ID = "c1000000-0000-4000-8000-000000000003"
+
+DEMO_WARD_IDS = frozenset(
+    {
+        "11111111-1111-4111-8111-111111111101",
+        "11111111-1111-4111-8111-111111111102",
+        "11111111-1111-4111-8111-111111111103",
+        "11111111-1111-4111-8111-111111111104",
+        "11111111-1111-4111-8111-111111111105",
+        "11111111-1111-4111-8111-111111111106",
+    }
+)
+DEMO_WARD_CODES = frozenset({"W-01", "W-02", "W-03", "W-04", "W-05", "W-06"})
+DEMO_BLOCK_ALERT_ID = "44444444-4444-4444-8444-444444444403"
+
+
+def _parse_ward_number(code: str) -> int | None:
+    match = re.match(r"^W-(\d+)$", (code or "").strip(), re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+def _get_or_create_state(
+    db: Session,
+    *,
+    name: str,
+    code: str,
+    preferred_id: str | None = None,
+) -> State:
+    existing = db.query(State).filter(func.lower(State.name) == name.strip().lower()).first()
+    if existing:
+        if existing.code.strip().lower() != code.strip().lower():
+            raise ValueError(
+                f"State identifier conflict: '{existing.name}' already exists with code '{existing.code}', expected '{code}'."
+            )
+        return existing
+
+    code_owner = db.query(State).filter(func.lower(State.code) == code.strip().lower()).first()
+    if code_owner:
+        raise ValueError(
+            f"State code collision: code '{code}' is already assigned to '{code_owner.name}'."
+        )
+
+    kwargs: dict = {
+        "country_code": "IN",
+        "country_name": "India",
+        "name": name.strip(),
+        "code": code.strip(),
+    }
+    if preferred_id:
+        id_owner = db.get(State, preferred_id)
+        if id_owner is not None:
+            raise ValueError(
+                f"State ID collision: preferred_id '{preferred_id}' already belongs to '{id_owner.name}' ({id_owner.code})."
+            )
+        kwargs["id"] = preferred_id
+
+    try:
+        with db.begin_nested():
+            obj = State(**kwargs)
+            db.add(obj)
+            db.flush()
+            return obj
+    except IntegrityError as exc:
+        existing = db.query(State).filter(func.lower(State.name) == name.strip().lower()).first()
+        if existing and existing.code.strip().lower() == code.strip().lower():
+            return existing
+        raise ValueError(f"Failed to resolve or create state '{name}' ({code}).") from exc
+
+
+def _get_or_create_district(
+    db: Session,
+    *,
+    state: State,
+    name: str,
+    code: str,
+    preferred_id: str | None = None,
+) -> District:
+    existing = (
+        db.query(District)
+        .filter(District.state_id == state.id, func.lower(District.name) == name.strip().lower())
+        .first()
+    )
+    if existing:
+        if existing.code.strip().lower() != code.strip().lower():
+            raise ValueError(
+                f"District identifier conflict: '{existing.name}' already exists with code '{existing.code}', expected '{code}'."
+            )
+        return existing
+
+    code_owner = db.query(District).filter(func.lower(District.code) == code.strip().lower()).first()
+    if code_owner:
+        raise ValueError(
+            f"District code collision: code '{code}' already belongs to '{code_owner.name}' (state_id={code_owner.state_id})."
+        )
+
+    kwargs: dict = {
+        "state_id": state.id,
+        "name": name.strip(),
+        "code": code.strip(),
+    }
+    if preferred_id:
+        id_owner = db.get(District, preferred_id)
+        if id_owner is not None:
+            raise ValueError(
+                f"District ID collision: preferred_id '{preferred_id}' already belongs to '{id_owner.name}' ({id_owner.code})."
+            )
+        kwargs["id"] = preferred_id
+
+    try:
+        with db.begin_nested():
+            obj = District(**kwargs)
+            db.add(obj)
+            db.flush()
+            return obj
+    except IntegrityError as exc:
+        existing = (
+            db.query(District)
+            .filter(District.state_id == state.id, func.lower(District.name) == name.strip().lower())
+            .first()
+        )
+        if existing and existing.code.strip().lower() == code.strip().lower():
+            return existing
+        raise ValueError(f"Failed to resolve or create district '{name}' ({code}).") from exc
+
+
+def _get_or_create_municipality(
+    db: Session,
+    *,
+    district: District,
+    name: str,
+    code: str,
+    local_body_type: str,
+    is_verified: bool,
+    is_demo_data: bool,
+    data_source: str,
+    preferred_id: str | None = None,
+) -> Municipality:
+    existing = (
+        db.query(Municipality)
+        .filter(
+            Municipality.district_id == district.id,
+            func.lower(Municipality.name) == name.strip().lower(),
+        )
+        .first()
+    )
+    if existing:
+        if existing.code.strip().lower() != code.strip().lower():
+            raise ValueError(
+                f"Municipality identifier conflict: '{existing.name}' already exists with code '{existing.code}', expected '{code}'."
+            )
+        return existing
+
+    code_owner = (
+        db.query(Municipality).filter(func.lower(Municipality.code) == code.strip().lower()).first()
+    )
+    if code_owner:
+        raise ValueError(
+            f"Municipality code collision: code '{code}' already belongs to '{code_owner.name}' (district_id={code_owner.district_id})."
+        )
+
+    kwargs: dict = {
+        "district_id": district.id,
+        "name": name.strip(),
+        "code": code.strip(),
+        "local_body_type": local_body_type,
+        "center_lat": None,
+        "center_lng": None,
+        "is_verified": is_verified,
+        "is_demo_data": is_demo_data,
+        "data_source": data_source,
+    }
+    if preferred_id:
+        id_owner = db.get(Municipality, preferred_id)
+        if id_owner is not None:
+            raise ValueError(
+                f"Municipality ID collision: preferred_id '{preferred_id}' already belongs to '{id_owner.name}' ({id_owner.code})."
+            )
+        kwargs["id"] = preferred_id
+
+    try:
+        with db.begin_nested():
+            obj = Municipality(**kwargs)
+            db.add(obj)
+            db.flush()
+            return obj
+    except IntegrityError as exc:
+        existing = (
+            db.query(Municipality)
+            .filter(
+                Municipality.district_id == district.id,
+                func.lower(Municipality.name) == name.strip().lower(),
+            )
+            .first()
+        )
+        if existing and existing.code.strip().lower() == code.strip().lower():
+            return existing
+        raise ValueError(f"Failed to resolve or create municipality '{name}' ({code}).") from exc
+
+
+def _ensure_baseline_hierarchy(db: Session) -> Municipality:
+    """Resolve or create baseline states, districts, Nandigram demo municipality, and configurable city containers."""
+    telangana = _get_or_create_state(
+        db, name="Telangana", code="TG", preferred_id=TELANGANA_STATE_ID
+    )
+    andhra = _get_or_create_state(
+        db, name="Andhra Pradesh", code="AP", preferred_id=AP_STATE_ID
+    )
+
+    nandigram_dist = _get_or_create_district(
+        db,
+        state=telangana,
+        name="Nandigram Rural Block",
+        code="TG-NRB",
+        preferred_id=NANDIGRAM_DISTRICT_ID,
+    )
+    guntur_dist = _get_or_create_district(
+        db,
+        state=andhra,
+        name="Guntur",
+        code="AP-GNT",
+        preferred_id=GUNTUR_DISTRICT_ID,
+    )
+    ntr_dist = _get_or_create_district(
+        db,
+        state=andhra,
+        name="NTR",
+        code="AP-NTR",
+        preferred_id=NTR_DISTRICT_ID,
+    )
+
+    demo_muni = _get_or_create_municipality(
+        db,
+        district=nandigram_dist,
+        name="Nandigram Rural Block (Demo)",
+        code="TG-NANDIGRAM-DEMO",
+        local_body_type="Rural Block",
+        is_verified=False,
+        is_demo_data=True,
+        data_source="DEMO_SEED",
+        preferred_id=NANDIGRAM_DEMO_MUNICIPALITY_ID,
+    )
+
+    # Configurable real municipal corporation containers (NO invented wards or coordinates)
+    _get_or_create_municipality(
+        db,
+        district=guntur_dist,
+        name="Guntur Municipal Corporation",
+        code="AP-GMC",
+        local_body_type="Municipal Corporation",
+        is_verified=False,
+        is_demo_data=False,
+        data_source="CONFIGURED_AWAITING_VERIFIED_IMPORT",
+        preferred_id=GUNTUR_MUNICIPALITY_ID,
+    )
+    _get_or_create_municipality(
+        db,
+        district=ntr_dist,
+        name="Vijayawada Municipal Corporation",
+        code="AP-VMC",
+        local_body_type="Municipal Corporation",
+        is_verified=False,
+        is_demo_data=False,
+        data_source="CONFIGURED_AWAITING_VERIFIED_IMPORT",
+        preferred_id=VIJAYAWADA_MUNICIPALITY_ID,
+    )
+
+    return demo_muni
+
+
+def _is_unambiguous_nandigram_demo_ward(ward: Ward) -> bool:
+    state_norm = (ward.state or "").strip().lower()
+    district_norm = (ward.district or "").strip().lower()
+    if state_norm != "telangana" or district_norm != "nandigram rural block":
+        return False
+    code_norm = (ward.code or "").strip().upper()
+    return bool(
+        ward.id in DEMO_WARD_IDS
+        or code_norm in DEMO_WARD_CODES
+        or ward.is_demo_data
+        or ward.data_source == "DEMO_SEED"
+    )
+
+
+def backfill_legacy_location_hierarchy(db: Session) -> dict[str, int]:
+    """Explicit administrative backfill helper (no internal commit; caller owns transaction).
+
+    Never infers a municipality from district alone and never overwrites non-null
+    municipality_id assignments. Ambiguous legacy wards remain unassigned
+    (municipality_id=NULL) and are flagged for manual verification.
+    """
+    demo_muni = _ensure_baseline_hierarchy(db)
+
+    summary = {
+        "wards_linked": 0,
+        "wards_unassigned_manual": 0,
+        "users_backfilled": 0,
+        "profiles_backfilled": 0,
+        "reports_backfilled": 0,
+        "alerts_backfilled": 0,
+        "observations_backfilled": 0,
+        "predictions_backfilled": 0,
+        "water_quality_backfilled": 0,
+        "activities_backfilled": 0,
+    }
+
+    unlinked_wards = db.query(Ward).filter(Ward.municipality_id.is_(None)).all()
+    for ward in unlinked_wards:
+        if _is_unambiguous_nandigram_demo_ward(ward):
+            ward.municipality_id = demo_muni.id
+            ward.is_demo_data = True
+            ward.is_verified = False
+            ward.data_source = ward.data_source or "DEMO_SEED"
+            summary["wards_linked"] += 1
+        else:
+            ward.is_verified = False
+            ward.data_source = ward.data_source or "NEEDS_MANUAL_MUNICIPALITY_VERIFICATION"
+            summary["wards_unassigned_manual"] += 1
+
+        if ward.ward_number is None:
+            ward.ward_number = _parse_ward_number(ward.code)
+
+    db.flush()
+
+    # Bulk lookups for consistent backfill without overwriting non-null values
+    ward_muni_map = {
+        w_id: m_id
+        for w_id, m_id in db.query(Ward.id, Ward.municipality_id)
+        .filter(Ward.municipality_id.isnot(None))
+        .all()
+    }
+
+    for user in db.query(User).filter(User.municipality_id.is_(None), User.ward_id.isnot(None)).all():
+        muni_id = ward_muni_map.get(user.ward_id)
+        if muni_id:
+            user.municipality_id = muni_id
+            summary["users_backfilled"] += 1
+
+    db.flush()
+
+    user_muni_map = {
+        u_id: m_id
+        for u_id, m_id in db.query(User.id, User.municipality_id)
+        .filter(User.municipality_id.isnot(None))
+        .all()
+    }
+
+    for profile in db.query(CitizenProfile).filter(CitizenProfile.municipality_id.is_(None)).all():
+        muni_id = None
+        if profile.ward_id:
+            muni_id = ward_muni_map.get(profile.ward_id)
+        elif profile.user_id:
+            muni_id = user_muni_map.get(profile.user_id)
+        if muni_id:
+            profile.municipality_id = muni_id
+            summary["profiles_backfilled"] += 1
+
+    for report in db.query(Report).filter(Report.municipality_id.is_(None)).all():
+        muni_id = ward_muni_map.get(report.ward_id)
+        if muni_id:
+            report.municipality_id = muni_id
+            summary["reports_backfilled"] += 1
+
+    for alert in db.query(HealthAlert).filter(HealthAlert.municipality_id.is_(None)).all():
+        if alert.ward_id:
+            muni_id = ward_muni_map.get(alert.ward_id)
+            if muni_id:
+                alert.municipality_id = muni_id
+                summary["alerts_backfilled"] += 1
+        elif alert.is_demo_data:
+            creator_muni = user_muni_map.get(alert.created_by) if alert.created_by else None
+            title_lower = (alert.title or "").lower()
+            if (
+                alert.id == DEMO_BLOCK_ALERT_ID
+                or creator_muni == demo_muni.id
+                or "nandigram" in title_lower
+            ):
+                alert.municipality_id = demo_muni.id
+                summary["alerts_backfilled"] += 1
+
+    for obs in db.query(OutbreakObservation).filter(OutbreakObservation.municipality_id.is_(None)).all():
+        muni_id = ward_muni_map.get(obs.ward_id)
+        if muni_id:
+            obs.municipality_id = muni_id
+            summary["observations_backfilled"] += 1
+
+    for pred in db.query(OutbreakPrediction).filter(OutbreakPrediction.municipality_id.is_(None)).all():
+        muni_id = ward_muni_map.get(pred.ward_id)
+        if muni_id:
+            pred.municipality_id = muni_id
+            summary["predictions_backfilled"] += 1
+
+    for wq in db.query(WaterQualityRecord).filter(WaterQualityRecord.municipality_id.is_(None)).all():
+        muni_id = ward_muni_map.get(wq.ward_id)
+        if muni_id:
+            wq.municipality_id = muni_id
+            summary["water_quality_backfilled"] += 1
+
+    for act in db.query(AuthorityActivityLog).filter(AuthorityActivityLog.municipality_id.is_(None)).all():
+        if act.actor_id:
+            muni_id = user_muni_map.get(act.actor_id)
+            if muni_id:
+                act.municipality_id = muni_id
+                summary["activities_backfilled"] += 1
+
+    db.flush()
+    return summary
+
+
+def run_explicit_backfill(db: Session) -> dict[str, int]:
+    """Transaction-managed wrapper for explicitly invoked administrative backfill."""
+    try:
+        result = backfill_legacy_location_hierarchy(db)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+
 
 def seed_demo_data(db: Session) -> None:
-    """Populate clearly labelled demonstration data when the database has no wards yet."""
-    if db.query(Ward).count() > 0:
+    """Populate clearly labelled demo data ONLY in non-production environments when enabled."""
+    if settings.is_production or not settings.should_seed_demo_data:
         return
 
+    if (
+        db.query(Ward).count() > 0
+        or db.query(User).count() > 0
+        or db.query(Report).count() > 0
+        or db.query(HealthAlert).count() > 0
+    ):
+        return
+
+    try:
+        _insert_demo_fixtures(db)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _insert_demo_fixtures(db: Session) -> None:
     now = datetime.now(timezone.utc)
+    demo_muni = _ensure_baseline_hierarchy(db)
 
     wards = [
         Ward(
             id="11111111-1111-4111-8111-111111111101",
+            municipality_id=demo_muni.id,
             name="Ward 1 — Shanti Nagar",
             code="W-01",
+            ward_number=1,
             district="Nandigram Rural Block",
             state="Telangana",
             population=6400,
             center_lat=17.3920,
             center_lng=78.4810,
+            is_verified=False,
+            is_demo_data=True,
+            data_source="DEMO_SEED",
             current_risk_level="Low",
             current_risk_score=19.4,
             last_risk_updated_at=now - timedelta(hours=2),
         ),
         Ward(
             id="11111111-1111-4111-8111-111111111102",
+            municipality_id=demo_muni.id,
             name="Ward 2 — Kaveri Colony",
             code="W-02",
+            ward_number=2,
             district="Nandigram Rural Block",
             state="Telangana",
             population=7850,
             center_lat=17.3985,
             center_lng=78.4915,
+            is_verified=False,
+            is_demo_data=True,
+            data_source="DEMO_SEED",
             current_risk_level="High",
             current_risk_score=84.6,
             last_risk_updated_at=now - timedelta(minutes=35),
         ),
         Ward(
             id="11111111-1111-4111-8111-111111111103",
+            municipality_id=demo_muni.id,
             name="Ward 3 — Riverbank East",
             code="W-03",
+            ward_number=3,
             district="Nandigram Rural Block",
             state="Telangana",
             population=5920,
             center_lat=17.3860,
             center_lng=78.4960,
+            is_verified=False,
+            is_demo_data=True,
+            data_source="DEMO_SEED",
             current_risk_level="Medium",
             current_risk_score=56.2,
             last_risk_updated_at=now - timedelta(hours=1),
         ),
         Ward(
             id="11111111-1111-4111-8111-111111111104",
+            municipality_id=demo_muni.id,
             name="Ward 4 — Gandhi Bazaar",
             code="W-04",
+            ward_number=4,
             district="Nandigram Rural Block",
             state="Telangana",
             population=9100,
             center_lat=17.3810,
             center_lng=78.4785,
+            is_verified=False,
+            is_demo_data=True,
+            data_source="DEMO_SEED",
             current_risk_level="Low",
             current_risk_score=24.8,
             last_risk_updated_at=now - timedelta(hours=3),
         ),
         Ward(
             id="11111111-1111-4111-8111-111111111105",
+            municipality_id=demo_muni.id,
             name="Ward 5 — Lakeview Hamlet",
             code="W-05",
+            ward_number=5,
             district="Nandigram Rural Block",
             state="Telangana",
             population=4850,
             center_lat=17.4040,
             center_lng=78.4740,
+            is_verified=False,
+            is_demo_data=True,
+            data_source="DEMO_SEED",
             current_risk_level="Medium",
             current_risk_score=61.3,
             last_risk_updated_at=now - timedelta(hours=2),
         ),
         Ward(
             id="11111111-1111-4111-8111-111111111106",
+            municipality_id=demo_muni.id,
             name="Ward 6 — Surya Peth",
             code="W-06",
+            ward_number=6,
             district="Nandigram Rural Block",
             state="Telangana",
             population=6700,
             center_lat=17.3755,
             center_lng=78.4890,
+            is_verified=False,
+            is_demo_data=True,
+            data_source="DEMO_SEED",
             current_risk_level="High",
             current_risk_score=78.5,
             last_risk_updated_at=now - timedelta(hours=1),
@@ -118,6 +600,7 @@ def seed_demo_data(db: Session) -> None:
         phone="+91 98765 00001",
         password_hash=hash_password("Citizen@123"),
         role="CITIZEN",
+        municipality_id=demo_muni.id,
         ward_id=wards[1].id,  # Ward 2 (High Risk)
     )
     citizen_demo_2 = User(
@@ -127,6 +610,7 @@ def seed_demo_data(db: Session) -> None:
         phone="+91 98765 00002",
         password_hash=hash_password("Citizen@123"),
         role="CITIZEN",
+        municipality_id=demo_muni.id,
         ward_id=wards[0].id,
     )
     officer_demo = User(
@@ -136,6 +620,7 @@ def seed_demo_data(db: Session) -> None:
         phone="+91 98765 00010",
         password_hash=hash_password("Authority@123"),
         role="AUTHORITY",
+        municipality_id=demo_muni.id,
         ward_id=wards[1].id,
         designation="Block Health & Sanitation Officer",
     )
@@ -146,6 +631,7 @@ def seed_demo_data(db: Session) -> None:
         phone="+91 98765 00099",
         password_hash=hash_password("Admin@123"),
         role="ADMIN",
+        municipality_id=demo_muni.id,
         ward_id=wards[0].id,
         designation="District Public Health Administrator",
     )
@@ -156,6 +642,7 @@ def seed_demo_data(db: Session) -> None:
         [
             CitizenProfile(
                 user_id=citizen_demo.id,
+                municipality_id=demo_muni.id,
                 ward_id=wards[1].id,
                 address_landmark="Near Overhead Tank Lane, Kaveri Colony",
                 household_size=5,
@@ -163,6 +650,7 @@ def seed_demo_data(db: Session) -> None:
             ),
             CitizenProfile(
                 user_id=citizen_demo_2.id,
+                municipality_id=demo_muni.id,
                 ward_id=wards[0].id,
                 address_landmark="Panchayat School Road, Shanti Nagar",
                 household_size=4,
@@ -177,6 +665,7 @@ def seed_demo_data(db: Session) -> None:
             id="33333333-3333-4333-8333-333333333301",
             report_code="SS-DEMO-1001",
             citizen_id=citizen_demo.id,
+            municipality_id=demo_muni.id,
             ward_id=wards[1].id,
             category="Unsafe Water",
             title="Muddy and foul-smelling tap water near Handpump #4",
@@ -196,6 +685,7 @@ def seed_demo_data(db: Session) -> None:
             id="33333333-3333-4333-8333-333333333302",
             report_code="SS-DEMO-1002",
             citizen_id=citizen_demo.id,
+            municipality_id=demo_muni.id,
             ward_id=wards[1].id,
             category="Open Drainage",
             title="Blocked stormwater drain overflowing onto school walkway",
@@ -214,6 +704,7 @@ def seed_demo_data(db: Session) -> None:
             id="33333333-3333-4333-8333-333333333303",
             report_code="SS-DEMO-1003",
             citizen_id=citizen_demo.id,
+            municipality_id=demo_muni.id,
             ward_id=wards[1].id,
             category="Garbage Pileup",
             title="Uncollected waste bin near community vegetable stall",
@@ -233,6 +724,7 @@ def seed_demo_data(db: Session) -> None:
             id="33333333-3333-4333-8333-333333333304",
             report_code="SS-DEMO-1004",
             citizen_id=citizen_demo_2.id,
+            municipality_id=demo_muni.id,
             ward_id=wards[2].id,
             category="Unsafe Water",
             title="Cloudy borewell water near Riverbank East",
@@ -250,6 +742,7 @@ def seed_demo_data(db: Session) -> None:
             id="33333333-3333-4333-8333-333333333305",
             report_code="SS-DEMO-1005",
             citizen_id=citizen_demo_2.id,
+            municipality_id=demo_muni.id,
             ward_id=wards[5].id,
             category="Open Drainage",
             title="Broken drain slab & sewage seepage near bus stop",
@@ -267,6 +760,7 @@ def seed_demo_data(db: Session) -> None:
             id="33333333-3333-4333-8333-333333333306",
             report_code="SS-DEMO-1006",
             citizen_id=citizen_demo_2.id,
+            municipality_id=demo_muni.id,
             ward_id=wards[0].id,
             category="Other Hazard",
             title="Stagnant rainwater puddle behind community hall",
@@ -429,6 +923,7 @@ def seed_demo_data(db: Session) -> None:
         for w_id, wb, diar, fev, uwr, san, rain, temp, turb, ph, tds in obs_profiles:
             observations.append(
                 OutbreakObservation(
+                    municipality_id=demo_muni.id,
                     ward_id=w_id,
                     observation_date=obs_dt,
                     waterborne_cases=max(0, round(wb * factor)),
@@ -449,6 +944,7 @@ def seed_demo_data(db: Session) -> None:
     # Seed latest AI Outbreak Predictions per ward
     predictions = [
         OutbreakPrediction(
+            municipality_id=demo_muni.id,
             ward_id=wards[0].id,
             risk_level="Low",
             risk_score=19.4,
@@ -459,6 +955,7 @@ def seed_demo_data(db: Session) -> None:
             is_demo_prediction=True,
         ),
         OutbreakPrediction(
+            municipality_id=demo_muni.id,
             ward_id=wards[1].id,
             risk_level="High",
             risk_score=84.6,
@@ -477,6 +974,7 @@ def seed_demo_data(db: Session) -> None:
             is_demo_prediction=True,
         ),
         OutbreakPrediction(
+            municipality_id=demo_muni.id,
             ward_id=wards[2].id,
             risk_level="Medium",
             risk_score=56.2,
@@ -493,6 +991,7 @@ def seed_demo_data(db: Session) -> None:
             is_demo_prediction=True,
         ),
         OutbreakPrediction(
+            municipality_id=demo_muni.id,
             ward_id=wards[3].id,
             risk_level="Low",
             risk_score=24.8,
@@ -503,6 +1002,7 @@ def seed_demo_data(db: Session) -> None:
             is_demo_prediction=True,
         ),
         OutbreakPrediction(
+            municipality_id=demo_muni.id,
             ward_id=wards[4].id,
             risk_level="Medium",
             risk_score=61.3,
@@ -518,6 +1018,7 @@ def seed_demo_data(db: Session) -> None:
             is_demo_prediction=True,
         ),
         OutbreakPrediction(
+            municipality_id=demo_muni.id,
             ward_id=wards[5].id,
             risk_level="High",
             risk_score=78.5,
@@ -540,6 +1041,7 @@ def seed_demo_data(db: Session) -> None:
     db.add_all(
         [
             WaterQualityRecord(
+                municipality_id=demo_muni.id,
                 ward_id=wards[1].id,
                 recorded_by=officer_demo.id,
                 sample_location="Handpump #4, Overhead Tank Lane",
@@ -558,6 +1060,7 @@ def seed_demo_data(db: Session) -> None:
                 created_at=now - timedelta(hours=6),
             ),
             WaterQualityRecord(
+                municipality_id=demo_muni.id,
                 ward_id=wards[2].id,
                 recorded_by=officer_demo.id,
                 sample_location="Riverbank East Borewell #2",
@@ -576,6 +1079,7 @@ def seed_demo_data(db: Session) -> None:
                 created_at=now - timedelta(hours=14),
             ),
             WaterQualityRecord(
+                municipality_id=demo_muni.id,
                 ward_id=wards[0].id,
                 recorded_by=officer_demo.id,
                 sample_location="Shanti Nagar Municipal Overhead Tank",
@@ -601,6 +1105,7 @@ def seed_demo_data(db: Session) -> None:
         [
             HealthAlert(
                 id="44444444-4444-4444-8444-444444444401",
+                municipality_id=demo_muni.id,
                 ward_id=wards[1].id,
                 created_by=officer_demo.id,
                 severity="High",
@@ -621,6 +1126,7 @@ def seed_demo_data(db: Session) -> None:
             ),
             HealthAlert(
                 id="44444444-4444-4444-8444-444444444402",
+                municipality_id=demo_muni.id,
                 ward_id=wards[2].id,
                 created_by=officer_demo.id,
                 severity="Medium",
@@ -639,6 +1145,7 @@ def seed_demo_data(db: Session) -> None:
             ),
             HealthAlert(
                 id="44444444-4444-4444-8444-444444444403",
+                municipality_id=demo_muni.id,
                 ward_id=None,
                 created_by=officer_demo.id,
                 severity="Positive",
@@ -662,6 +1169,7 @@ def seed_demo_data(db: Session) -> None:
     db.add_all(
         [
             AuthorityActivityLog(
+                municipality_id=demo_muni.id,
                 actor_id=officer_demo.id,
                 action_type="PUBLISHED_ALERT",
                 entity_type="health_alert",
@@ -670,6 +1178,7 @@ def seed_demo_data(db: Session) -> None:
                 created_at=now - timedelta(hours=3),
             ),
             AuthorityActivityLog(
+                municipality_id=demo_muni.id,
                 actor_id=officer_demo.id,
                 action_type="UPDATED_REPORT_STATUS",
                 entity_type="report",
@@ -678,6 +1187,7 @@ def seed_demo_data(db: Session) -> None:
                 created_at=now - timedelta(hours=5),
             ),
             AuthorityActivityLog(
+                municipality_id=demo_muni.id,
                 actor_id=officer_demo.id,
                 action_type="WATER_QUALITY_SCREENING",
                 entity_type="water_quality_record",
@@ -687,5 +1197,3 @@ def seed_demo_data(db: Session) -> None:
             ),
         ]
     )
-
-    db.commit()

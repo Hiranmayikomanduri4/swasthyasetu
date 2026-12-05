@@ -2,6 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Bell, CheckCircle2, Send, ShieldAlert } from 'lucide-react';
 import { RiskBadge } from '../../components/RiskBadge';
+import { VoiceInputButton } from '../../components/VoiceInputButton';
+import { useVoiceLanguage } from '../../context/VoiceLanguageContext';
+import { useAuthorityScope } from '../../layouts/AuthorityLayout';
 import { api, extractErrorMessage } from '../../services/api';
 import { AlertSeverity, HealthAlert, Ward } from '../../types';
 
@@ -14,6 +17,8 @@ interface AlertForm {
 }
 
 export const AuthorityAlertsPage: React.FC = () => {
+  const { t } = useVoiceLanguage();
+  const { selectedMunicipalityId } = useAuthorityScope();
   const [wards, setWards] = useState<Ward[]>([]);
   const [alerts, setAlerts] = useState<HealthAlert[]>([]);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -23,32 +28,51 @@ export const AuthorityAlertsPage: React.FC = () => {
     register,
     handleSubmit,
     reset,
-    formState: { errors, isSubmitting },
+    watch,
+    setValue,
+    formState: { errors, isSubmitting, dirtyFields },
   } = useForm<AlertForm>({
     defaultValues: {
       ward_id: '',
       severity: 'High',
-      actions_text:
-        'Boil drinking water before consumption\nAvoid contaminated water sources\nUse ORS if diarrhoea symptoms appear',
+      title: '',
+      description: '',
+      actions_text: t.authority.alerts.defaultActionsText,
     },
   });
 
+  const titleValue = watch('title') || '';
+  const descriptionValue = watch('description') || '';
+  const actionsValue = watch('actions_text') || '';
+
+  // Keep untouched default actions_text aligned with active language
+  useEffect(() => {
+    if (!dirtyFields.actions_text) {
+      setValue('actions_text', t.authority.alerts.defaultActionsText, { shouldDirty: false });
+    }
+  }, [dirtyFields.actions_text, setValue, t.authority.alerts.defaultActionsText]);
+
   const loadAlerts = async () => {
+    setErrorMsg(null);
     try {
+      const params: Record<string, string> = {};
+      if (selectedMunicipalityId) params.municipality_id = selectedMunicipalityId;
       const [wRes, aRes] = await Promise.all([
-        api.get<Ward[]>('/wards'),
-        api.get<HealthAlert[]>('/admin/alerts'),
+        api.get<Ward[]>('/wards', { params }),
+        api.get<HealthAlert[]>('/admin/alerts', { params }),
       ]);
-      setWards(wRes.data);
-      setAlerts(aRes.data);
+      setWards(Array.isArray(wRes.data) ? wRes.data : []);
+      setAlerts(Array.isArray(aRes.data) ? aRes.data : []);
     } catch (err) {
       setErrorMsg(extractErrorMessage(err));
     }
   };
 
   useEffect(() => {
+    setValue('ward_id', '');
     loadAlerts();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMunicipalityId]);
 
   const onSubmit = async (values: AlertForm) => {
     setSuccessMsg(null);
@@ -59,13 +83,16 @@ export const AuthorityAlertsPage: React.FC = () => {
         .map((s) => s.trim())
         .filter(Boolean);
       const res = await api.post<HealthAlert>('/admin/alerts', {
+        municipality_id: selectedMunicipalityId || undefined,
         ward_id: values.ward_id || null,
         severity: values.severity,
         title: values.title,
         description: values.description,
         recommended_actions: actions,
       });
-      setSuccessMsg(`Published alert "${res.data.title}" to ${res.data.ward_name}.`);
+      setSuccessMsg(
+        `${t.authority.alerts.publishedSuccessPrefix} "${res.data.title}" ${t.authority.alerts.publishedSuccessTo} ${res.data.ward_name}.`
+      );
       reset({
         ward_id: values.ward_id,
         severity: 'Medium',
@@ -75,7 +102,7 @@ export const AuthorityAlertsPage: React.FC = () => {
       });
       await loadAlerts();
     } catch (err) {
-      setErrorMsg(extractErrorMessage(err, 'Failed to publish health advisory.'));
+      setErrorMsg(extractErrorMessage(err, t.authority.alerts.publishFailed));
     }
   };
 
@@ -83,17 +110,15 @@ export const AuthorityAlertsPage: React.FC = () => {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl sm:text-2xl font-bold text-[#183B36] flex items-center gap-2">
-          <Bell className="h-6 w-6 text-[#0F766E]" />
-          <span>Health Advisory &amp; Alert Management</span>
+          <Bell className="h-6 w-6 text-[#0F766E] shrink-0" />
+          <span>{t.authority.alerts.title}</span>
         </h1>
-        <p className="text-sm text-[#64748B]">
-          Publish ward-specific or district-wide health advisories immediately visible to citizens.
-        </p>
+        <p className="text-sm text-[#64748B]">{t.authority.alerts.subtitle}</p>
       </div>
 
       {successMsg && (
         <div className="rounded-xl border border-[#B7E8D4] bg-[#E6F7F0] px-4 py-3 text-sm font-medium text-[#1D7A54] flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4" />
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
@@ -109,16 +134,18 @@ export const AuthorityAlertsPage: React.FC = () => {
           onSubmit={handleSubmit(onSubmit)}
           className="lg:col-span-5 rounded-2xl border border-[#DCEEE8] bg-white p-5 sm:p-6 shadow-card space-y-4 h-fit"
         >
-          <h2 className="text-base font-bold text-[#183B36]">Create New Advisory</h2>
+          <h2 className="text-base font-bold text-[#183B36]">{t.authority.alerts.createHeading}</h2>
 
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#183B36] mb-1">Target Ward</label>
+              <label className="block text-xs font-semibold text-[#183B36] mb-1">
+                {t.authority.alerts.targetWard}
+              </label>
               <select
                 {...register('ward_id')}
                 className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2.5 text-sm"
               >
-                <option value="">All Wards (District-Wide)</option>
+                <option value="">{t.common.allWardsOption}</option>
                 {wards.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.name}
@@ -128,44 +155,70 @@ export const AuthorityAlertsPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#183B36] mb-1">Severity *</label>
+              <label className="block text-xs font-semibold text-[#183B36] mb-1">
+                {t.authority.alerts.severityReq}
+              </label>
               <select
                 {...register('severity')}
                 className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3 py-2.5 text-sm"
               >
-                <option value="High">High Risk Alert</option>
-                <option value="Medium">Medium Risk Caution</option>
-                <option value="Low">Low Risk Notice</option>
-                <option value="Positive">Positive Community Update</option>
+                <option value="High">{t.authority.alerts.sevHigh}</option>
+                <option value="Medium">{t.authority.alerts.sevMedium}</option>
+                <option value="Low">{t.authority.alerts.sevLow}</option>
+                <option value="Positive">{t.authority.alerts.sevPositive}</option>
               </select>
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#183B36] mb-1">Advisory Title *</label>
-            <input
-              type="text"
-              placeholder="e.g., Boil Drinking Water Advisory — Ward 2"
-              {...register('title', {
-                required: 'Title is required',
-                minLength: { value: 4, message: 'At least 4 characters' },
-              })}
-              className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-sm"
-            />
+            <label className="block text-xs font-semibold text-[#183B36] mb-1">
+              {t.authority.alerts.advisoryTitleReq}
+            </label>
+            <div className="flex items-start gap-2">
+              <input
+                type="text"
+                placeholder={t.authority.alerts.advisoryTitlePlaceholder}
+                {...register('title', {
+                  required: t.authority.alerts.advisoryTitleRequiredMsg,
+                  minLength: { value: 4, message: t.authority.alerts.advisoryTitleMinMsg },
+                })}
+                className="flex-1 min-w-0 rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
+              />
+              <VoiceInputButton
+                value={titleValue}
+                onChangeValue={(val) =>
+                  setValue('title', val, { shouldDirty: true, shouldValidate: true })
+                }
+                fieldLabel={t.authority.alerts.advisoryTitleVoiceLabel}
+                showLangToggle
+              />
+            </div>
             {errors.title && <p className="mt-1 text-xs text-[#DC5555]">{errors.title.message}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#183B36] mb-1">Description *</label>
-            <textarea
-              rows={3}
-              placeholder="Clear public instructions and reason for advisory..."
-              {...register('description', {
-                required: 'Description is required',
-                minLength: { value: 10, message: 'At least 10 characters' },
-              })}
-              className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-sm"
-            />
+            <label className="block text-xs font-semibold text-[#183B36] mb-1">
+              {t.authority.alerts.descriptionReq}
+            </label>
+            <div className="flex items-start gap-2">
+              <textarea
+                rows={3}
+                placeholder={t.authority.alerts.descriptionPlaceholder}
+                {...register('description', {
+                  required: t.authority.alerts.descriptionRequiredMsg,
+                  minLength: { value: 10, message: t.authority.alerts.descriptionMinMsg },
+                })}
+                className="flex-1 min-w-0 rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
+              />
+              <VoiceInputButton
+                value={descriptionValue}
+                onChangeValue={(val) =>
+                  setValue('description', val, { shouldDirty: true, shouldValidate: true })
+                }
+                fieldLabel={t.authority.alerts.descriptionVoiceLabel}
+                showLangToggle
+              />
+            </div>
             {errors.description && (
               <p className="mt-1 text-xs text-[#DC5555]">{errors.description.message}</p>
             )}
@@ -173,14 +226,23 @@ export const AuthorityAlertsPage: React.FC = () => {
 
           <div>
             <label className="block text-xs font-semibold text-[#183B36] mb-1">
-              Recommended Safety Actions (One per line)
+              {t.authority.alerts.actionsLabel}
             </label>
-            <textarea
-              rows={3}
-              placeholder="Boil drinking water before consumption"
-              {...register('actions_text')}
-              className="w-full rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-xs sm:text-sm"
-            />
+            <div className="flex items-start gap-2">
+              <textarea
+                rows={3}
+                placeholder={t.authority.alerts.actionsPlaceholder}
+                {...register('actions_text')}
+                className="flex-1 min-w-0 rounded-xl border border-[#CFE4DD] bg-[#F8FCFA] px-3.5 py-2.5 text-xs sm:text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none"
+              />
+              <VoiceInputButton
+                value={actionsValue}
+                onChangeValue={(val) =>
+                  setValue('actions_text', val, { shouldDirty: true, shouldValidate: true })
+                }
+                fieldLabel={t.authority.alerts.actionsVoiceLabel}
+              />
+            </div>
           </div>
 
           <button
@@ -188,15 +250,17 @@ export const AuthorityAlertsPage: React.FC = () => {
             disabled={isSubmitting}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F766E] py-3 text-sm font-semibold text-white hover:bg-[#0D625B] disabled:opacity-60"
           >
-            <Send className="h-4 w-4" />
-            <span>{isSubmitting ? 'Publishing...' : 'Publish Health Alert'}</span>
+            <Send className="h-4 w-4 shrink-0" />
+            <span>
+              {isSubmitting ? t.authority.alerts.publishingBtn : t.authority.alerts.publishBtn}
+            </span>
           </button>
         </form>
 
         {/* Published Alerts List */}
         <div className="lg:col-span-7 space-y-3">
           <h2 className="text-base font-bold text-[#183B36]">
-            Published Advisories ({alerts.length})
+            {t.authority.alerts.publishedHeading} ({alerts.length})
           </h2>
           {alerts.map((alert) => (
             <article
@@ -211,7 +275,7 @@ export const AuthorityAlertsPage: React.FC = () => {
                   </span>
                   {alert.is_demo_data && (
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#64748B]">
-                      Demo
+                      {t.common.demo}
                     </span>
                   )}
                 </div>
