@@ -7,17 +7,21 @@ This guide covers deploying SwasthyaSetu across **Supabase** (PostgreSQL + Auth 
 ## Step 1: Supabase Setup (Database, Auth & Storage)
 
 1. Create a new project in [Supabase](https://supabase.com).
-2. Open **SQL Editor** and run:
+2. Open **SQL Editor** and run the migrations in order:
    - `database/migrations/001_initial_schema.sql`
    - `database/migrations/002_rls_policies.sql`
-   - (Optional) `database/seed.sql` (Note: the FastAPI backend also auto-seeds demo wards, demo users, and demo records on first startup if `wards` is empty.)
-3. Open **Storage** and verify the `report-images` bucket exists and is set to **Public** (or run the bucket insert at the bottom of `002_rls_policies.sql`).
-4. Collect your credentials from **Project Settings → API** and **Database**:
+3. **First-Startup Auto-Seeding**:
+   - Do **not** run `database/seed.sql` before the first FastAPI backend startup.
+   - When `wards` is empty on first boot, the backend automatically seeds demo wards, demo users, demo reports, outbreak predictions, water quality records, and alerts in a single transaction (boot with a single Uvicorn worker).
+   - Only run `database/seed.sql` afterward if needed—it safely skips existing wards via `ON CONFLICT (code) DO NOTHING`.
+4. Open **Storage** and verify the `report-images` bucket exists and remains **PRIVATE** (`public = false`, as enforced by `002_rls_policies.sql`).
+   - **Warning:** Never set this bucket to Public. The FastAPI backend issues short-lived signed URLs server-side using `SUPABASE_SERVICE_ROLE_KEY`.
+5. Collect your credentials from **Project Settings → API** and **Database**:
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY` (keep strictly on Render backend; NEVER put in Vercel frontend)
    - `SUPABASE_JWT_SECRET`
-   - `DATABASE_URL` (PostgreSQL connection string)
+   - `DATABASE_URL` (for Render, use the **Session Pooler** URI on port `5432` with `?sslmode=require`)
 
 ---
 

@@ -20,7 +20,9 @@ os.environ["ENVIRONMENT"] = "test"
 from app.core.config import settings  # noqa: E402
 from app.database.seed import seed_demo_data  # noqa: E402
 from app.database.session import Base, SessionLocal, engine  # noqa: E402
+from app.models.entities import CitizenProfile, User  # noqa: E402
 from app.services import storage as storage_service  # noqa: E402
+from app.services import supabase_client as supabase_client_service  # noqa: E402
 from main import app  # noqa: E402
 
 
@@ -499,3 +501,199 @@ def test_local_fallback_and_private_supabase_signed_urls(monkeypatch):
                     fpath.unlink()
                 except OSError:
                     pass
+
+
+def test_supabase_auth_mirroring_links_existing_email(monkeypatch):
+    existing_sb_uid = "99999999-9999-4999-8999-999999999901"
+    pages_requested: list[int] = []
+
+    async def scenario():
+        monkeypatch.setattr(settings, "SUPABASE_URL", "https://demo-project.supabase.co")
+        monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key")
+
+        def handle_auth_admin(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST" and request.url.path == "/auth/v1/admin/users":
+                return httpx.Response(
+                    422,
+                    json={"code": "email_exists", "msg": "A user with this email address has already been registered"},
+                )
+            if request.method == "GET" and request.url.path == "/auth/v1/admin/users":
+                assert "filter" not in request.url.params
+                page = int(request.url.params["page"])
+                per_page = int(request.url.params["per_page"])
+                pages_requested.append(page)
+                if page < 6:
+                    # Include partial-match lookalike on page 1; must NOT match
+                    filler = [
+                        {
+                            "id": f"00000000-0000-4000-8000-{page:04d}{idx:08d}",
+                            "email": (
+                                "mirrored.citizen@example.com.evil.org"
+                                if (page == 1 and idx == 0)
+                                else f"other.{page}.{idx}@example.com"
+                            ),
+                        }
+                        for idx in range(per_page)
+                    ]
+                    return httpx.Response(
+                        200,
+                        json={"users": filler},
+                        headers={"link": f'</auth/v1/admin/users?page={page + 1}&per_page={per_page}>; rel="next"'},
+                    )
+                return httpx.Response(
+                    200,
+                    json={
+                        "users": [
+                            {"id": existing_sb_uid, "email": "  MIRRORED.CITIZEN@example.com  "},
+                        ]
+                    },
+                )
+            return httpx.Response(404)
+
+        async with await _make_client() as client:
+            wards = (await client.get("/api/wards")).json()
+
+            mock_transport = httpx.MockTransport(handle_auth_admin)
+            real_async_client = httpx.AsyncClient
+            monkeypatch.setattr(
+                supabase_client_service.httpx,
+                "AsyncClient",
+                lambda *args, **kwargs: real_async_client(
+                    transport=mock_transport, **{k: v for k, v in kwargs.items() if k != "transport"}
+                ),
+            )
+
+            reg_res = await client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Mirrored Citizen",
+                    "email": "mirrored.citizen@example.com",
+                    "password": "Password@123",
+                    "ward_id": wards[0]["id"],
+                },
+            )
+            assert reg_res.status_code == 201
+            assert pages_requested == [1, 2, 3, 4, 5, 6]
+            user_id = reg_res.json()["user"]["id"]
+
+            db = SessionLocal()
+            try:
+                user = db.query(User).filter(User.id == user_id).first()
+                assert user is not None
+                assert user.supabase_uid == existing_sb_uid
+            finally:
+                db.close()
+
+            # Duplicate email in app DB is rejected with 409
+            dup_res = await client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Mirrored Citizen",
+                    "email": "mirrored.citizen@example.com",
+                    "password": "Password@123",
+                    "ward_id": wards[0]["id"],
+                },
+            )
+            assert dup_res.status_code == 409
+
+    run_async(scenario())
+
+
+def test_supabase_uid_conflict_returns_409_and_rolls_back(monkeypatch, caplog):
+    conflict_uid = "88888888-8888-4888-8888-888888888801"
+
+    async def scenario():
+        monkeypatch.setattr(settings, "SUPABASE_URL", "https://demo-project.supabase.co")
+        monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key")
+
+        async with await _make_client() as client:
+            wards = (await client.get("/api/wards")).json()
+            ward_id = wards[0]["id"]
+
+            # 1. First user claims conflict_uid
+            def handle_first(request: httpx.Request) -> httpx.Response:
+                if request.method == "POST" and request.url.path == "/auth/v1/admin/users":
+                    return httpx.Response(201, json={"id": conflict_uid})
+                return httpx.Response(404)
+
+            real_async_client = httpx.AsyncClient
+            monkeypatch.setattr(
+                supabase_client_service.httpx,
+                "AsyncClient",
+                lambda *args, **kwargs: real_async_client(
+                    transport=httpx.MockTransport(handle_first),
+                    **{k: v for k, v in kwargs.items() if k != "transport"},
+                ),
+            )
+            first_res = await client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Original Linked Citizen",
+                    "email": "first.linked@example.com",
+                    "password": "Password@123",
+                    "ward_id": ward_id,
+                },
+            )
+            assert first_res.status_code == 201
+            first_user_id = first_res.json()["user"]["id"]
+
+            db = SessionLocal()
+            try:
+                before_users = db.query(User).count()
+                before_profiles = db.query(CitizenProfile).count()
+            finally:
+                db.close()
+
+            # 2. Second user with different email receives the same supabase_uid -> 409 & clean rollback
+            conflict_res = await client.post(
+                "/api/auth/register",
+                json={
+                    "full_name": "Conflicting Citizen",
+                    "email": "second.conflict@example.com",
+                    "password": "Password@123",
+                    "ward_id": ward_id,
+                },
+            )
+            assert conflict_res.status_code == 409
+
+            db = SessionLocal()
+            try:
+                assert db.query(User).filter(User.email == "second.conflict@example.com").first() is None
+                assert db.query(User).count() == before_users
+                assert db.query(CitizenProfile).count() == before_profiles
+                owner = db.query(User).filter(User.id == first_user_id).first()
+                assert owner is not None
+                assert owner.supabase_uid == conflict_uid
+            finally:
+                db.close()
+
+            # 3. Malformed / error responses from Supabase Auth Admin API degrade safely without logging PII
+            def handle_errors(request: httpx.Request) -> httpx.Response:
+                if request.method == "POST":
+                    return httpx.Response(422, json={"code": "email_exists"})
+                if request.method == "GET":
+                    return httpx.Response(200, content=b"not-valid-json")
+                return httpx.Response(500)
+
+            monkeypatch.setattr(
+                supabase_client_service.httpx,
+                "AsyncClient",
+                lambda *args, **kwargs: real_async_client(
+                    transport=httpx.MockTransport(handle_errors),
+                    **{k: v for k, v in kwargs.items() if k != "transport"},
+                ),
+            )
+            with caplog.at_level("WARNING"):
+                fallback_res = await client.post(
+                    "/api/auth/register",
+                    json={
+                        "full_name": "Fallback Citizen",
+                        "email": "safe.fallback.pii@example.com",
+                        "password": "Password@123",
+                        "ward_id": ward_id,
+                    },
+                )
+            assert fallback_res.status_code == 201
+            assert "safe.fallback.pii@example.com" not in caplog.text
+
+    run_async(scenario())

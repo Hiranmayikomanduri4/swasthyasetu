@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -43,6 +44,11 @@ async def register_citizen(payload: RegisterRequest, db: Session = Depends(get_d
         full_name=payload.full_name.strip(),
         role="CITIZEN",
     )
+    if supabase_uid and db.query(User).filter(User.supabase_uid == supabase_uid).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This Supabase account is already linked to an existing user.",
+        )
 
     # Security rule: public registration ALWAYS assigns CITIZEN role
     user = User(
@@ -55,17 +61,24 @@ async def register_citizen(payload: RegisterRequest, db: Session = Depends(get_d
         ward_id=ward.id,
         is_active=True,
     )
-    db.add(user)
-    db.flush()
+    try:
+        db.add(user)
+        db.flush()
 
-    profile = CitizenProfile(
-        user_id=user.id,
-        ward_id=ward.id,
-        address_landmark=payload.address_landmark.strip() if payload.address_landmark else None,
-        household_size=payload.household_size or 4,
-    )
-    db.add(profile)
-    db.commit()
+        profile = CitizenProfile(
+            user_id=user.id,
+            ward_id=ward.id,
+            address_landmark=payload.address_landmark.strip() if payload.address_landmark else None,
+            household_size=payload.household_size or 4,
+        )
+        db.add(profile)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email or Supabase identity already exists.",
+        ) from exc
     db.refresh(user)
 
     token = create_access_token(subject=user.id, role=user.role, email=user.email)
